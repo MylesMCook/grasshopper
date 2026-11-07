@@ -33,9 +33,9 @@ everywhere only when the user says a memory belongs in every session.
 A handoff points to where work stands; it does not retell it. Name the project's
 task file and the branch and commit, plus the one open issue that matters. Keep
 handoffs under 600 characters. Verify current Git state before relying on one;
-a changed commit needs checking, not dismissal. Each new handoff archives the
-previous one in the same scope, so write it whole. An exit hook cannot confirm
-a handoff.
+a changed commit needs checking, not dismissal. A handoff applies to its whole
+project on every device. Each new handoff archives the project's previous one,
+so write it whole. An exit hook cannot confirm a handoff.
 
 ## Scope and corrections
 
