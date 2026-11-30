@@ -1,16 +1,15 @@
-Grasshopper 2.14.0
+Grasshopper 2.15.0
 
-Grasshopper for Pi is now a Pi package.
+Handoffs are per project, and memory you saved after reading outside content
+says so.
 
-- Install it with `pi install git:github.com/MylesMCook/grasshopper`. A machine
-  that runs only Pi connects with `/grasshopper connect <server link>`; Pi
-  downloads the client, checks it against SHA256SUMS, and walks through the
-  usual approval.
-- Pi's footer shows whether memory loaded. Memory reloads after compaction, and
-  `/grasshopper refresh` reloads it any time; `/grasshopper` shows the
-  connection check.
-- `/remember <text>` saves something on purpose and `/handoff` writes the
-  project's handoff.
-- The package runs the self-updated client, so it follows the server like
-  every other agent. Once it is installed, the client stops writing its own
-  Pi extension and removes the old one.
+- Each project keeps its own latest handoff, capped at 600 characters. The
+  shared memory policy agents follow is shorter and stricter about what to
+  save; it is built into the client, so every agent gets it with this update.
+- A memory saved after an agent used web search, fetch or another MCP server is
+  marked in the memory view, so you can check it before keeping it. Grasshopper
+  for Pi sets this on its own.
+- Kept decisions and lessons come back for review after 180 days, so old ones
+  can be confirmed or archived.
+- `--allowed-proxy-host` takes a comma-separated list, so a server can move to
+  a new private address without cutting off clients still on the old one.

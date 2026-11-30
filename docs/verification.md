@@ -6,6 +6,26 @@ has never been verified. Per-release detail lives in each
 history (the full log up to 2.8.5 is in
 [the 2.8.5 tree](https://github.com/MylesMCook/grasshopper/blob/v2.8.5/docs/memory-acceptance.md)).
 
+## 2.15.0 rehearsal (November 30)
+
+On macOS, with a synthetic database and a temporary launchd job, plist and
+folders: the published 2.14.0 server's `upgrade --to 2.15.0` used a locally
+built 2.15.0 archive, backed up and verified the database, moved the plist
+onto `current` and switched. 2.15.0 added `memory_reviews`, read every
+2.14.0 memory and earlier revision, listed a year-old kept lesson as due,
+recorded Keep, refused a 601-character handoff, retired a per-device handoff
+for a new project one, and stored `outside_content`. After `upgrade
+--rollback`, 2.14.0 served that database (context, get, earlier revision,
+search, a new write); a second rollback went forward. A `grasshopper-backup`
+restored to a separate path matched (quick_check ok, 8 records, 11
+revisions, same IDs, revisions and SHA-256). Started with two
+`--allowed-proxy-host` entries, the server answered MCP and the memory view
+on both, refused a third host and a page on one address calling the other
+(403), and refused duplicate or empty entries at startup.
+
+Not verified: the Linux and Windows server archives beyond building them
+(cross-compiled locally; CI builds them natively), and the live upgrade.
+
 ## Areas in the memory view (2.13.0 branch, November 18)
 
 A branch server on the Windows PC (fresh database, local Granite model) served
