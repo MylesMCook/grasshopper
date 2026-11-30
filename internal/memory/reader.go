@@ -127,6 +127,13 @@ type Provenance struct {
 	Harness string `json:"harness"`
 	Device  string `json:"device"`
 	Source  string `json:"source"`
+	// OutsideContent marks a write made after the agent read content it does
+	// not control, such as a web page or another MCP server's output, which
+	// could carry injected instructions. It is stored and returned with the
+	// revision it describes. omitempty keeps unflagged provenance, request
+	// fingerprints and stored rows exactly as clients one release behind
+	// write them; a missing field reads as false.
+	OutsideContent bool `json:"outside_content,omitempty"`
 }
 
 // Record is a memory at its current or requested historical revision.

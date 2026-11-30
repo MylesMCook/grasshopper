@@ -98,8 +98,12 @@ func scopeSchema() map[string]any {
 	schema["description"] = "Read and write only records applicable to this explicit scope."
 	return schema
 }
+
+// provenanceSchema describes who made a write. outside_content is optional so
+// clients one release behind, which never send it, still validate.
 func provenanceSchema() map[string]any {
-	return objectSchema(map[string]any{"harness": map[string]any{"type": "string"}, "device": map[string]any{"type": "string"}, "source": map[string]any{"type": "string"}}, "harness", "device", "source")
+	outside := map[string]any{"type": "boolean", "description": "True when this session read outside content, such as web pages or another MCP server's results, before this write."}
+	return objectSchema(map[string]any{"harness": map[string]any{"type": "string"}, "device": map[string]any{"type": "string"}, "source": map[string]any{"type": "string"}, "outside_content": outside}, "harness", "device", "source")
 }
 
 // memoryTypeSchema lists the stored kinds the writer accepts. It is separate

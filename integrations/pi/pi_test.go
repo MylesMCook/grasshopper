@@ -3,6 +3,7 @@ package pi
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,20 @@ func TestPackageManifestFollowsVersion(t *testing.T) {
 	}
 	if !strings.Contains(string(changelog), "## ["+manifest.Version+"]") {
 		t.Fatalf("%s has no entry for %s", manifest.Pi.ChangelogPath, manifest.Version)
+	}
+}
+
+// extension.test.mjs drives the real extension with a fake Pi API. It needs a
+// Node that runs TypeScript directly; older ones skip and say so.
+func TestExtensionBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	if exec.Command(node, "-e", "process.exit(process.features.typescript ? 0 : 1)").Run() != nil {
+		t.Skip("this Node cannot run TypeScript directly; use Node 23.6 or later")
+	}
+	if out, err := exec.Command(node, "--test", "extension.test.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("extension.test.mjs failed: %v\n%s", err, out)
 	}
 }

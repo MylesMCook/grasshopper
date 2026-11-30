@@ -15,6 +15,10 @@ five agent tools do not change; this page decides what the owner sees.
   platform scopes still exist and show only when a memory has them.
 - **Who saved it**: "you" for the owner's edits and kept memories the owner
   wrote; otherwise the agent from its provenance.
+- **Outside content**: an agent that read web pages or another MCP server's
+  results before saving sets `provenance.outside_content`. A suggestion's row
+  and its panel say "after reading outside content", and so does each such
+  version in History, because that text could have steered the agent.
 
 ## Layout
 
@@ -73,6 +77,13 @@ Feature: Owner reviews and manages memories
     Then a "New" section lists it with Keep and Discard
     And Keep confirms it, so agents load it at startup
     And Discard archives it, so it appears under Archived as discarded
+
+  Scenario: A suggestion saved after reading outside content says so
+    Given an agent saved a suggestion after a web search
+    When the owner opens New
+    Then its row says "after reading outside content" beside Keep
+    And its panel says "Saved after reading outside content"
+    And after the owner edits it, History keeps that note on the old version
 
   Scenario: A suggestion that repeats a kept memory is flagged
     Given a kept memory shares most of its words with a new suggestion

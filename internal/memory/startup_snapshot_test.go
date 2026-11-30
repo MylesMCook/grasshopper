@@ -26,7 +26,7 @@ func TestStartupPreviewAccountsForEveryActiveScopedMemory(t *testing.T) {
 			scope := Scope{Project: ptr("id:startup-snapshot")}
 			active := map[int64]bool{}
 			save := func(label, purpose string, confirmed bool, stored Scope, counts bool) Receipt {
-				receipt, err := w.Write(ctx, WriteInput{Scope: stored, Content: label, Purpose: purpose, Confirmed: confirmed, Provenance: Provenance{"test", "synthetic", "startup snapshot accounting"}, RequestID: label}, nil, "")
+				receipt, err := w.Write(ctx, WriteInput{Scope: stored, Content: label, Purpose: purpose, Confirmed: confirmed, Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "startup snapshot accounting"}, RequestID: label}, nil, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -46,7 +46,7 @@ func TestStartupPreviewAccountsForEveryActiveScopedMemory(t *testing.T) {
 			}
 			save("other project's decision", "decision", true, Scope{Project: ptr("id:other-startup")}, false)
 			archived := save("archived scoped observation", "observation", false, scope, false)
-			if _, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: archived.ID, ExpectedRevision: 1, Archived: true, RequestID: "archive-startup-observation", Provenance: Provenance{"test", "synthetic", "startup boundary"}}); err != nil {
+			if _, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: archived.ID, ExpectedRevision: 1, Archived: true, RequestID: "archive-startup-observation", Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "startup boundary"}}); err != nil {
 				t.Fatal(err)
 			}
 			preview, err := w.StartupPreview(ctx, scope, 12000)

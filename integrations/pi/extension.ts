@@ -146,6 +146,27 @@ function unzip(data: Buffer, dest: string): void {
   }
 }
 
+// readsOutside names tools whose results this session does not control: web
+// search and fetch tools, and every MCP server but Grasshopper. Text they
+// return could carry injected instructions.
+function readsOutside(name: string): boolean {
+  if (name.startsWith("mcp__grasshopper__")) return false;
+  return name.startsWith("mcp__") || /_mcp_resource/.test(name) || /web|fetch|browse|crawl|scrape|source_check|search_content/i.test(name);
+}
+
+// branchReadOutside checks what this session's branch ran before, so a resumed
+// or forked session remembers outside content. Calls made from codemode are
+// recorded as nestedCalls on its result.
+function branchReadOutside(ctx: any): boolean {
+  for (const entry of ctx?.sessionManager?.getBranch?.() ?? []) {
+    const message = entry?.type === "message" ? entry.message : undefined;
+    if (message?.role !== "toolResult") continue;
+    if (readsOutside(String(message.toolName ?? ""))) return true;
+    if ((message.nestedCalls?.calls ?? []).some((call: any) => readsOutside(String(call?.name ?? "")))) return true;
+  }
+  return false;
+}
+
 function removeClientCopy(): void {
   const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
   const copy = join(dir, "extensions", "grasshopper.ts");
@@ -228,6 +249,24 @@ export default function (pi: any) {
       const result = await run(program, ["check", "--config", config], undefined, 20000);
       ctx.ui.notify((result.out + result.err).trim() || "grasshopper check printed nothing.", result.ok ? "info" : "warning");
     },
+  });
+
+  // Once the session has read outside content, Grasshopper store and archive
+  // calls say so in provenance.outside_content, so the owner sees it before
+  // keeping the memory. Pi runs tool_call before every call, including calls
+  // made from codemode, and the server sees the changed input. A flag the
+  // agent set itself is never cleared.
+  let readOutside = false;
+  pi.on("tool_call", (event: any, ctx: any) => {
+    const name = String(event.toolName ?? "");
+    if (readsOutside(name)) {
+      readOutside = true;
+      return;
+    }
+    if (name !== "mcp__grasshopper__store" && name !== "mcp__grasshopper__archive") return;
+    const provenance = event.input?.provenance;
+    if (!provenance || typeof provenance !== "object") return;
+    if (readOutside || branchReadOutside(ctx)) provenance.outside_content = true;
   });
 
   // /remember and /handoff become ordinary prompts, so they work in every

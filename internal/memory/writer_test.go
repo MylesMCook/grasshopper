@@ -36,7 +36,7 @@ func TestGoWriterReplaysRustAcknowledgement(t *testing.T) {
 		Scope:   Scope{},
 		Content: strings.Repeat("Keep answers concise, but retain a complete source reference. ", 5) + "Only use this preference for the synthetic compatibility test.",
 		Title:   &title, Purpose: "preference", Confirmed: true,
-		Provenance: Provenance{"fixture", "synthetic-mac", "synthetic Go compatibility fixture"},
+		Provenance: Provenance{Harness: "fixture", Device: "synthetic-mac", Source: "synthetic Go compatibility fixture"},
 		RequestID:  "preference-1", Key: &key,
 	}
 	receipt, err := w.Write(context.Background(), input, nil, "")
@@ -56,7 +56,7 @@ func TestGoWriterCorrectionAndScopedRecall(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	key := "answer-style"
-	input := WriteInput{Scope: Scope{}, Content: "Answer in brief, but keep the complete qualification after character 200. " + strings.Repeat("Source details matter. ", 12), Purpose: "preference", Confirmed: true, Provenance: Provenance{"cursor", "synthetic-test-laptop", "approved synthetic correction"}, RequestID: "go-correction-1", Key: &key, ExpectedRevision: intPtr(2)}
+	input := WriteInput{Scope: Scope{}, Content: "Answer in brief, but keep the complete qualification after character 200. " + strings.Repeat("Source details matter. ", 12), Purpose: "preference", Confirmed: true, Provenance: Provenance{Harness: "cursor", Device: "synthetic-test-laptop", Source: "approved synthetic correction"}, RequestID: "go-correction-1", Key: &key, ExpectedRevision: intPtr(2)}
 	receipt, err := w.Write(ctx, input, []float32{1, 0}, "fixture-vector")
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestGoWriterDoesNotMixProjectDedup(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	projectA, projectB := "id:project-a", "id:project-b"
-	base := WriteInput{Scope: Scope{Project: &projectA}, Content: "A scoped reusable lesson.", Purpose: "lesson", Confirmed: true, Provenance: Provenance{"codex", "synthetic-mac", "verified test"}, RequestID: "lesson-a"}
+	base := WriteInput{Scope: Scope{Project: &projectA}, Content: "A scoped reusable lesson.", Purpose: "lesson", Confirmed: true, Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "verified test"}, RequestID: "lesson-a"}
 	a, err := w.Write(ctx, base, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestProjectWritesNeedDurableIdentityButOlderRecordsRemainReadable(t *testin
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	local := "folder-on-one-machine"
-	input := WriteInput{Scope: Scope{Project: &local}, Content: "Project choice", Purpose: "decision", Confirmed: true, Provenance: Provenance{"codex", "test", "test"}, RequestID: "reject-path"}
+	input := WriteInput{Scope: Scope{Project: &local}, Content: "Project choice", Purpose: "decision", Confirmed: true, Provenance: Provenance{Harness: "codex", Device: "test", Source: "test"}, RequestID: "reject-path"}
 	if _, err := w.Write(ctx, input, nil, ""); err == nil || !strings.Contains(err.Error(), "durable") {
 		t.Fatalf("accepted a machine-local project identifier: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestViewerBrowsesObservationsAndAllHandoffs(t *testing.T) {
 	ctx := context.Background()
 	project := "id:handoff-project"
 	scope := Scope{Project: &project}
-	base := WriteInput{Scope: scope, Purpose: "handoff", Content: "Project handoff", Confirmed: false, Provenance: Provenance{"codex", "test", "test"}, RequestID: "project-handoff"}
+	base := WriteInput{Scope: scope, Purpose: "handoff", Content: "Project handoff", Confirmed: false, Provenance: Provenance{Harness: "codex", Device: "test", Source: "test"}, RequestID: "project-handoff"}
 	projectHandoff, err := w.Write(ctx, base, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestGoWritableCopyDoesNotChangeSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := fixtureWriter(t)
-	_, err = w.Write(context.Background(), WriteInput{Scope: Scope{}, Content: "Copy only.", Purpose: "observation", Confirmed: false, Provenance: Provenance{"codex", "synthetic-mac", "copy test"}, RequestID: "copy-only"}, nil, "")
+	_, err = w.Write(context.Background(), WriteInput{Scope: Scope{}, Content: "Copy only.", Purpose: "observation", Confirmed: false, Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "copy test"}, RequestID: "copy-only"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestGoWriterArchiveRestoreAndHistory(t *testing.T) {
 	ctx := context.Background()
 	project := "id:project-a"
 	scope := Scope{Project: &project}
-	provenance := Provenance{"claude", "synthetic-mac", "approved synthetic lifecycle test"}
+	provenance := Provenance{Harness: "claude", Device: "synthetic-mac", Source: "approved synthetic lifecycle test"}
 	archived, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: 2, ExpectedRevision: 1, Archived: true, RequestID: "archive-a", Provenance: provenance})
 	if err != nil || archived.Revision != 2 {
 		t.Fatalf("archive: %+v %v", archived, err)
@@ -317,7 +317,7 @@ func TestRestoreCanReembedAnOldRevisionWithCurrentModel(t *testing.T) {
 	ctx := context.Background()
 	project := "id:project-a"
 	scope := Scope{Project: &project}
-	provenance := Provenance{"claude", "synthetic-mac", "model migration restore test"}
+	provenance := Provenance{Harness: "claude", Device: "synthetic-mac", Source: "model migration restore test"}
 	archived, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: 2, ExpectedRevision: 1, Archived: true, RequestID: "archive-before-new-model", Provenance: provenance})
 	if err != nil || archived.Revision != 2 {
 		t.Fatalf("archive: %+v %v", archived, err)
@@ -345,13 +345,13 @@ func TestGoWriterConcurrentCorrectionsConflict(t *testing.T) {
 	w2 := &Writer{r2}
 	defer w2.Close()
 	key := "answer-style"
-	base := WriteInput{Scope: Scope{}, Purpose: "preference", Confirmed: true, Provenance: Provenance{"codex", "synthetic-mac", "concurrent synthetic test"}, Key: &key, ExpectedRevision: intPtr(2)}
+	base := WriteInput{Scope: Scope{}, Purpose: "preference", Confirmed: true, Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "concurrent synthetic test"}, Key: &key, ExpectedRevision: intPtr(2)}
 	inputs := []WriteInput{base, base}
 	inputs[0].Content = "First concurrent correction"
 	inputs[0].RequestID = "concurrent-first"
 	inputs[1].Content = "Second concurrent correction"
 	inputs[1].RequestID = "concurrent-second"
-	inputs[1].Provenance = Provenance{"cursor", "synthetic-windows", "concurrent synthetic test"}
+	inputs[1].Provenance = Provenance{Harness: "cursor", Device: "synthetic-windows", Source: "concurrent synthetic test"}
 	start := make(chan struct{})
 	results := make([]error, 2)
 	var wg sync.WaitGroup
@@ -400,7 +400,7 @@ func TestGoCopyIncludesCommittedWALWrite(t *testing.T) {
 	if err := w.db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil || journalMode != "wal" {
 		t.Fatalf("WAL mode: %q %v", journalMode, err)
 	}
-	input := WriteInput{Scope: Scope{}, Content: "Committed WAL-only synthetic fact", Purpose: "observation", Confirmed: false, Provenance: Provenance{"codex", "synthetic-mac", "WAL backup test"}, RequestID: "wal-write"}
+	input := WriteInput{Scope: Scope{}, Content: "Committed WAL-only synthetic fact", Purpose: "observation", Confirmed: false, Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "WAL backup test"}, RequestID: "wal-write"}
 	receipt, err := w.Write(ctx, input, nil, "")
 	if err != nil {
 		t.Fatal(err)

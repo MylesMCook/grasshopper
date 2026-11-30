@@ -21,7 +21,7 @@ func TestSmallStartupBudgetPrioritizesConfirmedDecisionsBeforeLongHandoff(t *tes
 	ctx := context.Background()
 	scope := Scope{Project: ptr("id:startup-test")}
 	for i := 0; i < 5; i++ {
-		_, err := w.Write(ctx, WriteInput{Scope: scope, Content: fmt.Sprintf("%d", i) + strings.Repeat("d", 199), Purpose: "decision", Confirmed: true, Provenance: Provenance{"test", "test", "synthetic"}, RequestID: fmt.Sprintf("decision-%d", i)}, nil, "")
+		_, err := w.Write(ctx, WriteInput{Scope: scope, Content: fmt.Sprintf("%d", i) + strings.Repeat("d", 199), Purpose: "decision", Confirmed: true, Provenance: Provenance{Harness: "test", Device: "test", Source: "synthetic"}, RequestID: fmt.Sprintf("decision-%d", i)}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestSmallStartupBudgetPrioritizesConfirmedDecisionsBeforeLongHandoff(t *tes
 	}
 	// New handoffs are capped at 600 characters, but databases still hold
 	// longer ones saved by earlier releases, so plant one directly.
-	handoff, err := w.Write(ctx, WriteInput{Scope: scope, Content: "short handoff", Purpose: "handoff", Provenance: Provenance{"test", "test", "synthetic"}, RequestID: "long-handoff"}, nil, "")
+	handoff, err := w.Write(ctx, WriteInput{Scope: scope, Content: "short handoff", Purpose: "handoff", Provenance: Provenance{Harness: "test", Device: "test", Source: "synthetic"}, RequestID: "long-handoff"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@
 const root = document.getElementById('app');
 const announcer = document.getElementById('announce');
 const BUDGETS = { Codex: 12000, Cursor: 12000, 'Claude Code': 3000 };
-const HARNESS = { 'codex-desktop': 'Codex', codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', cursor: 'Cursor', 'memory-view': 'you' };
+const HARNESS = { 'codex-desktop': 'Codex', codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', cursor: 'Cursor', pi: 'Pi', 'memory-view': 'you' };
 const PLATFORM = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
 const POLL = { page: 5000, index: 15000, devices: 5000, devicesIdle: 30000 };
 
@@ -99,6 +99,9 @@ function whereLabel(scope = {}) { return [projectName(scope.project), onlyLabel(
 // The owner's name for a device, or its ID. The ID itself never changes.
 function deviceName(id) { return state.devices.find(device => device.device === id && device.label)?.label || id; }
 function by(record) { const harness = record?.provenance?.harness || ''; return HARNESS[harness] || HARNESS[harness.split('-')[0]] || harness || 'unknown'; }
+// An agent that read web pages or another MCP server's results before saving
+// marks the save, since that text could have steered it.
+function outside(record) { return record?.provenance?.outside_content === true; }
 
 function day(value) { const date = new Date(value || NaN); return Number.isNaN(date.getTime()) ? null : date; }
 function daysAgo(value, now = new Date()) {
@@ -116,7 +119,7 @@ function versionBlock(record, older) {
   const long = older.content.length > 160 || older.content.split('\n').length > 3;
   const toggle = () => { if (open) state.openVersions.delete(key); else state.openVersions.add(key); render(); };
   return h('div', { class: 'version' },
-    h('div', { class: 'version-head' }, h('span', { class: 'meta', text: `${by(older)} · ${fullDate(older.updated_at)}` }),
+    h('div', { class: 'version-head' }, h('span', { class: 'meta', text: [by(older), fullDate(older.updated_at), outside(older) && 'after reading outside content'].filter(Boolean).join(' · ') }),
       record.archived ? null : h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': `restore-version:${older.revision}`, 'aria-label': `Restore version from ${relDate(older.updated_at)}`, onclick: () => restoreRevision(record, older) }, 'Restore')),
     older.title !== record.title ? h('p', { class: 'version-title', text: older.title }) : null,
     h('p', { class: `version-text${long && !open ? ' clamp' : ''}`, text: older.content }),
@@ -892,7 +895,7 @@ function section(label, children, cls = '') {
 
 function suggestionRow(record) {
   // Compare only the opened suggestion in panelBody, not every pair on redraw.
-  const meta = [by(record), relDate(record.updated_at)].filter(Boolean).join(' · ');
+  const meta = [by(record), relDate(record.updated_at), outside(record) && 'after reading outside content'].filter(Boolean).join(' · ');
   return h('div', { class: 'row-inline' }, row(record, { meta }),
     h('span', { class: 'actions tight' },
       h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': `keep:${record.id}`, 'aria-label': `Keep ${record.title}`, onclick: () => keep(record) }, 'Keep'),
@@ -1209,7 +1212,8 @@ function memoryPanel(panel) {
     section(isNew ? 'Noticed by' : 'Saved by', by(record) === 'you' ? h('p', { class: 'val' }, 'You', h('span', { class: 'meta', text: fullDate(record.updated_at) }))
       : h('p', { class: 'val' }, by(record),
         h('span', { class: 'meta', text: [fullDate(record.updated_at), source.device && deviceName(source.device)].filter(Boolean).join(' · ') }),
-        source.source ? h('span', { class: 'meta', text: `“${source.source}”` }) : null)),
+        source.source ? h('span', { class: 'meta', text: `“${source.source}”` }) : null,
+        outside(record) ? h('span', { class: 'meta warn', text: 'Saved after reading outside content' }) : null)),
     record.purpose === 'handoff' && !record.archived ? section('Kept until', h('p', { class: 'val' }, 'The next handoff', h('span', { class: 'meta', text: 'Then it moves to Archived.' }))) : null,
     // Shown only when an earlier version differs; a keep or archive repeats the text.
     // Earlier versions only, full width: the current text is already at the top.

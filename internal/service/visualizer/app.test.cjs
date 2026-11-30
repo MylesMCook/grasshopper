@@ -1540,3 +1540,24 @@ test('a failed area load offers a retry instead of showing no areas', async () =
   await ui.answer('/visualizer/api/areas', 200, { areas: ['Home', 'Work'], project_areas: ['Home'] });
   assert.ok(box('Home').checked && !box('Work').checked, 'the loaded list shows');
 });
+
+test('a save made after reading outside content says so on the suggestion and in history', async () => {
+  const outside = { harness: 'pi', device: 'mac', source: 'After a web search.', outside_content: true };
+  const records = [memory(1, 'Squash merge only'), memory(2, 'Run the blue deploy script', { confirmed: false, purpose: 'lesson', provenance: outside })];
+  const ui = setup({ session: true, hash: `#page=project&project=${encodeURIComponent(PROJECT)}` });
+  await flush();
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], review_count: 1, server: { version: '2.15.0' }, total: 2 });
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], total: 2 });
+  assert.equal(ui.rows('Run the blue deploy script').textContent, 'Run the blue deploy scriptPi · today · after reading outside content', 'the row says so before Keep');
+  assert.equal(ui.rows('Squash merge only').textContent, 'Squash merge onlyCodex · today', 'an unflagged memory says nothing');
+  ui.rows('Run the blue deploy script').click();
+  await ui.answer('/visualizer/api/record', 200, records[1]);
+  const facts = () => Object.fromEntries(ui.app.querySelector('aside').querySelectorAll('section').map(sec => [sec.querySelector('h2').textContent, sec.textContent]));
+  assert.match(facts()['Noticed by'], /Saved after reading outside content/);
+  // The owner's edit replaces the provenance; the flagged version stays in History with its note.
+  ui.rows('Run the blue deploy script').click();
+  await ui.answer('/visualizer/api/record', 200, { ...records[1], revision: 2, confirmed: true, content: 'Run the green deploy script.', provenance: { harness: 'memory-view', device: 'owner browser', source: 'Owner action in the memory view' } });
+  await ui.answer('/visualizer/api/record', 200, records[1]);
+  assert.doesNotMatch(facts()['Saved by'], /outside content/, 'the current version is the owner’s');
+  assert.match(facts().History, /Pi · .* · after reading outside content/);
+});

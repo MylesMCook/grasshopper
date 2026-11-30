@@ -35,7 +35,7 @@ func facetWriter(t *testing.T, areas ...string) *Writer {
 func saveFacet(t *testing.T, w *Writer, scope Scope, text, purpose, area string, everywhere bool) Receipt {
 	t.Helper()
 	input := WriteInput{Scope: scope, Content: text, Purpose: purpose, Confirmed: purpose != "handoff",
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "facet-" + text}
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "facet-" + text}
 	if area != "" {
 		input.Area = &area
 	}
@@ -127,20 +127,20 @@ func TestAreaWritesAreValidatedAndKept(t *testing.T) {
 	project := "id:garden"
 	unknown := "Garden"
 	_, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "Typo area.", Purpose: "decision",
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "unknown-area", Area: &unknown}, nil, "")
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "unknown-area", Area: &unknown}, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "unknown_area") || !strings.Contains(err.Error(), "Home") {
 		t.Fatalf("an unknown area must be refused with the valid list: %v", err)
 	}
 	everywhere := true
 	_, err = w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Project everywhere.", Purpose: "decision",
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "project-everywhere", Area: strPtr("Home"), Everywhere: &everywhere}, nil, "")
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "project-everywhere", Area: strPtr("Home"), Everywhere: &everywhere}, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "invalid everywhere") {
 		t.Fatalf("a project memory cannot load everywhere: %v", err)
 	}
 
 	saved := saveFacet(t, w, Scope{}, "Keep my area.", "decision", "Home", false)
 	corrected, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "Keep my area, corrected.", Purpose: "decision", Confirmed: true,
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "correct-keeps-area", ID: &saved.ID, ExpectedRevision: &saved.Revision}, nil, "")
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "correct-keeps-area", ID: &saved.ID, ExpectedRevision: &saved.Revision}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,31 +164,31 @@ func TestFacetsSurviveDuplicatesAndMoves(t *testing.T) {
 	}
 	saved := saveFacet(t, w, Scope{}, "Duplicate me.", "decision", "Home", false)
 	again, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "Duplicate me.", Purpose: "decision", Confirmed: true,
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "duplicate-new-area", Area: strPtr("Work")}, nil, "")
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "duplicate-new-area", Area: strPtr("Work")}, nil, "")
 	if err != nil || !again.Deduplicated || area(saved.ID) != "Home" {
 		t.Fatalf("a duplicate save changed the area: %+v %v %q", again, err, area(saved.ID))
 	}
 	off := false
 	if _, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "No area yet.", Purpose: "decision",
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "everywhere-off", Everywhere: &off}, nil, ""); err != nil {
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "everywhere-off", Everywhere: &off}, nil, ""); err != nil {
 		t.Fatalf("everywhere false without an area must be accepted: %v", err)
 	}
 
 	project := "id:garden"
 	key := "garden-plan"
 	original, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Plant in spring.", Purpose: "decision", Confirmed: true,
-		Provenance: Provenance{"test", "synthetic", "facets"}, RequestID: "keyed", Key: &key, Area: strPtr("Home")}, nil, "")
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}, RequestID: "keyed", Key: &key, Area: strPtr("Home")}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved, err := w.Move(ctx, MoveInput{ID: original.ID, ExpectedRevision: original.Revision, RequestID: "move-out", Provenance: Provenance{"test", "synthetic", "facets"}}, nil, "")
+	moved, err := w.Move(ctx, MoveInput{ID: original.ID, ExpectedRevision: original.Revision, RequestID: "move-out", Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.db.ExecContext(ctx, "UPDATE memory_areas SET area='Work' WHERE memory_id=?", moved.ID); err != nil {
 		t.Fatal(err)
 	}
-	back, err := w.Move(ctx, MoveInput{ID: moved.ID, ExpectedRevision: moved.Revision, Project: &project, RequestID: "move-back", Provenance: Provenance{"test", "synthetic", "facets"}}, nil, "")
+	back, err := w.Move(ctx, MoveInput{ID: moved.ID, ExpectedRevision: moved.Revision, Project: &project, RequestID: "move-back", Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "facets"}}, nil, "")
 	if err != nil || back.ID != original.ID || area(back.ID) != "Work" {
 		t.Fatalf("move back must revive the original with the current area: %+v %v %q", back, err, area(back.ID))
 	}
@@ -207,7 +207,7 @@ func TestSuggestionsListUnkeptMemoriesNewestFirst(t *testing.T) {
 		t.Helper()
 		area := "Home"
 		if _, err := w.Write(ctx, WriteInput{Scope: scope, Content: text, Purpose: "lesson", Area: &area,
-			Provenance: Provenance{"test", "synthetic", "suggestions"}, RequestID: request}, nil, ""); err != nil {
+			Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "suggestions"}, RequestID: request}, nil, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
