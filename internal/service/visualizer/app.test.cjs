@@ -1601,3 +1601,44 @@ test('Keep all marks due memories reviewed and keeps new ones', async () => {
   await ui.answer('/visualizer/api/update', 200, { id: 1, revision: 2 });
   await ui.answer('/visualizer/api/review', 200, { id: 2, revision: 1 });
 });
+
+test('Agents shows a review grant plainly and allows it only after a confirm', async () => {
+  const ui = await signedIn();
+  agentsLink(ui).click();
+  await flush();
+  assert.doesNotMatch(ui.rows('mac').textContent, /Reviews all memory/, 'pairing alone grants no review');
+  ui.rows('mac').click();
+  const panel = () => ui.app.querySelector('aside.panel');
+  assert.match(panel().textContent, /ReviewOff\./);
+  ui.find('Allow review').click();
+  assert.equal(ui.pending('/visualizer/api/devices').filter(request => request.method === 'PATCH').length, 0, 'opening the confirm sends nothing');
+  assert.match(panel().textContent, /Let mac read and change every memory\? Its changes count as yours\./);
+  assert.equal(ui.document.activeElement?.id, 'review-question', 'focus goes to the question, not Allow');
+  const allow = () => ui.app.querySelectorAll('button').find(node => node.getAttribute('data-key') === 'review-confirm:7');
+  allow().click();
+  allow()?.click();
+  await flush();
+  const patches = ui.requests.filter(request => request.url === '/visualizer/api/devices' && request.method === 'PATCH');
+  assert.equal(patches.length, 1, 'a double click allows once');
+  assert.deepEqual(patches[0].body, { id: 7, review: true });
+  await ui.answer('/visualizer/api/devices', 204);
+  await ui.answer('/visualizer/api/pairings', 200, []);
+  await ui.answer('/visualizer/api/devices', 200, [{ id: 7, device: 'mac', created_at: today, revoked_at: null, last_seen_at: today, review: true }]);
+  assert.match(ui.rows('mac').textContent, /Reviews all memory/);
+  assert.match(panel().textContent, /On\. Its app can read and change every memory\./);
+  assert.match(ui.announce.textContent, /mac can review all memory\./);
+  ui.find('Turn off').click();
+  await flush();
+  const off = ui.requests.filter(request => request.url === '/visualizer/api/devices' && request.method === 'PATCH')[1];
+  assert.deepEqual(off.body, { id: 7, review: false }, 'turning it off needs no confirm');
+});
+
+test("changes made in a review client's app count as the owner's, in that device", async () => {
+  const ui = await signedIn();
+  const inPub = { harness: 'owner-review', device: 'mac', source: 'Owner action in mac' };
+  ui.rows('Squash merge only').click();
+  await ui.answer('/visualizer/api/record', 200, { ...projectRecords[0], provenance: inPub });
+  const panel = ui.app.querySelector('aside').textContent;
+  assert.match(panel, /Saved byYou, in mac/);
+  assert.doesNotMatch(panel, /Owner action|owner-review/);
+});

@@ -111,3 +111,73 @@ func TestClientTokenLastSeen(t *testing.T) {
 		t.Fatalf("activity not updated: %v", *got[first.ID])
 	}
 }
+
+func TestReviewGrantBelongsToOneActiveCredential(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "memory.db")
+	if err := CreateEmpty(path); err != nil {
+		t.Fatal(err)
+	}
+	w, err := OpenWritableExisting(path, "test-model", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.EnsureClientTokenSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	token := "synthetic-review-token-0123456789-abcdef"
+	issued, err := w.AddClientToken(ctx, "pub", sha256.Sum256([]byte(token)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(raw string) (string, bool) {
+		device, granted, err := w.ClientTokenReview(ctx, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return device, granted
+	}
+	if device, granted := review(token); device != "pub" || granted {
+		t.Fatalf("new credential: %q %v", device, granted)
+	}
+	for range 2 {
+		if ok, err := w.SetClientTokenReview(ctx, issued.ID, true); err != nil || !ok {
+			t.Fatalf("grant: %v %v", ok, err)
+		}
+	}
+	if _, granted := review(token); !granted {
+		t.Fatal("grant not reported")
+	}
+	if tokens, _ := w.ListClientTokens(ctx); len(tokens) != 1 || !tokens[0].Review {
+		t.Fatalf("list: %+v", tokens)
+	}
+	if ok, err := w.SetClientTokenReview(ctx, issued.ID, false); err != nil || !ok {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if _, granted := review(token); granted {
+		t.Fatal("removed grant still reported")
+	}
+	if _, err := w.SetClientTokenReview(ctx, issued.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RevokeClientToken(ctx, issued.ID); err != nil {
+		t.Fatal(err)
+	}
+	if device, granted := review(token); device != "" || granted {
+		t.Fatalf("revoked credential: %q %v", device, granted)
+	}
+	if tokens, _ := w.ListClientTokens(ctx); tokens[0].Review {
+		t.Fatal("a revoked credential is listed with review")
+	}
+	if ok, err := w.SetClientTokenReview(ctx, issued.ID, true); err != nil || ok {
+		t.Fatalf("granting a revoked credential: %v %v", ok, err)
+	}
+	again := "synthetic-review-token-again-0123456789"
+	if _, err := w.AddClientToken(ctx, "pub", sha256.Sum256([]byte(again))); err != nil {
+		t.Fatal(err)
+	}
+	if device, granted := review(again); device != "pub" || granted {
+		t.Fatalf("re-paired credential inherited review: %q %v", device, granted)
+	}
+}

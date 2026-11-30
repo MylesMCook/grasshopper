@@ -98,7 +98,13 @@ function whereLabel(scope = {}) { return [projectName(scope.project), onlyLabel(
 
 // The owner's name for a device, or its ID. The ID itself never changes.
 function deviceName(id) { return state.devices.find(device => device.device === id && device.label)?.label || id; }
-function by(record) { const harness = record?.provenance?.harness || ''; return HARNESS[harness] || HARNESS[harness.split('-')[0]] || harness || 'unknown'; }
+// Changes the owner made in a review client's app (see Agents) are the owner's, in that device.
+function by(record) {
+  const harness = record?.provenance?.harness || '';
+  if (harness === 'owner-review') return `you, in ${deviceName(record.provenance.device)}`;
+  return HARNESS[harness] || HARNESS[harness.split('-')[0]] || harness || 'unknown';
+}
+function byOwner(record) { return ['memory-view', 'owner-review'].includes(record?.provenance?.harness); }
 // An agent that read web pages or another MCP server's results before saving
 // marks the save, since that text could have steered it.
 function outside(record) { return record?.provenance?.outside_content === true; }
@@ -803,6 +809,19 @@ async function renameDevice(device, label, panel) {
   refreshDevices();
   render();
 }
+async function setReview(device, on, panel) {
+  if (saving) return;
+  saving = true; render();
+  const name = device.label || device.device;
+  try {
+    const { status } = await api('/visualizer/api/devices', { id: device.id, review: on }, { method: 'PATCH' });
+    say(status >= 300 ? "Couldn't change review. Try again." : on ? `${name} can review all memory.` : `${name} can no longer review memory.`);
+    if (status < 300) { device.review = on; panel.confirmReview = false; }
+  } catch (error) { if (!error.session) say("Couldn't change review. Try again."); }
+  finally { saving = false; }
+  refreshDevices();
+  render();
+}
 async function disconnectDevice(device) {
   if (saving) return;
   saving = true; render();
@@ -1084,7 +1103,7 @@ function agentsPage() {
       ? h('p', { class: 'label muted', text: 'That connection request has expired or was already handled. Ask the agent to connect again.' }) : null,
     section('Connected', connected.length ? connected.map(device => h('button', { type: 'button', class: 'row', 'data-key': `device:${device.id}`, 'aria-current': state.panel?.type === 'device' && state.panel.id === device.id ? 'true' : null, onclick: () => { state.panel = { type: 'device', id: device.id, confirm: false }; render(); } },
       h('span', { class: 't' }, h('i', { class: recentlySeen(device) ? 'dot on' : 'dot', 'aria-hidden': 'true' }), device.label || device.device),
-      h('span', { class: 'm', text: ago(device.last_seen_at) }))) : h('p', { class: 'meta empty', text: 'No agents connected yet.' })),
+      h('span', { class: 'm', text: [device.review && 'Reviews all memory', ago(device.last_seen_at)].filter(Boolean).join(' · ') }))) : h('p', { class: 'meta empty', text: 'No agents connected yet.' })),
     section('Add one', h('div', { class: 'stack' },
       h('p', { class: 'label', text: 'In a new agent session, say:' }),
       h('div', { class: 'strip' }, h('code', { text: 'Connect Grasshopper' }), h('button', { type: 'button', class: 'btn', 'aria-label': 'Copy Connect Grasshopper', onclick: event => copyText('Connect Grasshopper', event.currentTarget) }, 'Copy')),
@@ -1133,7 +1152,7 @@ function editForm(panel) {
   const draft = panel.draft || { title: record.title, content: record.content };
   const out = record.id ? [] : [h('h2', { class: 'panel-title', text: 'Add memory' })];
   if (panel.mode === 'conflict') out.push(h('div', { class: 'conflict', role: 'alert' },
-    h('p', { class: 'label warn', text: `${by(panel.theirs) === 'you' ? 'Someone' : by(panel.theirs)} changed this while you were editing. Nothing was overwritten.` }),
+    h('p', { class: 'label warn', text: `${by(panel.theirs) === 'you' ? 'Someone' : by(panel.theirs).replace(/^you/, 'You')} changed this while you were editing. Nothing was overwritten.` }),
     h('div', {}, h('p', { class: 'who', text: `${by(panel.theirs)} · ${relDate(panel.theirs.updated_at)}` }), h('p', { class: 'reading', text: panel.theirs.content })),
     h('div', {}, h('p', { class: 'who', text: 'Yours' }), h('p', { class: 'reading', text: draft.content })),
     h('div', { class: 'actions' },
@@ -1226,7 +1245,7 @@ function memoryPanel(panel) {
     section('Startup', h('p', { class: 'val', text: record.archived ? 'Not loaded' : isNew ? 'Not until you keep it'
       : isGlobal(record.scope) && record.area && !record.everywhere ? `Loads in projects that use ${record.area}` : 'Loads' })),
     // The owner's own saves carry fixed internal provenance, so only the date shows.
-    section(isNew ? 'Noticed by' : 'Saved by', by(record) === 'you' ? h('p', { class: 'val' }, 'You', h('span', { class: 'meta', text: fullDate(record.updated_at) }))
+    section(isNew ? 'Noticed by' : 'Saved by', byOwner(record) ? h('p', { class: 'val' }, by(record).replace(/^you/, 'You'), h('span', { class: 'meta', text: fullDate(record.updated_at) }))
       : h('p', { class: 'val' }, by(record),
         h('span', { class: 'meta', text: [fullDate(record.updated_at), source.device && deviceName(source.device)].filter(Boolean).join(' · ') }),
         source.source ? h('span', { class: 'meta', text: `“${source.source}”` }) : null,
@@ -1251,6 +1270,18 @@ function devicePanel(panel) {
     section('Status', h('p', { class: 'val' }, h('i', { class: recentlySeen(device) ? 'dot on' : 'dot', 'aria-hidden': 'true' }), recentlySeen(device) ? 'Active' : 'Idle',
       h('span', { class: 'meta', text: device.last_seen_at ? `Last seen ${ago(device.last_seen_at)}` : 'Not seen since 2.9.0' }))),
     section('Connected', h('p', { class: 'val', text: fullDate(device.created_at) })),
+    // Review is off until the owner allows it here; pairing never turns it on.
+    section('Review', device.review
+      ? h('div', { class: 'stack' }, h('p', { class: 'val', text: 'On. Its app can read and change every memory.' }),
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': `review-off:${device.id}`, onclick: () => setReview(device, false, panel) }, 'Turn off')))
+      : panel.confirmReview
+        ? h('div', { class: 'confirm', role: 'group', 'aria-labelledby': 'review-question' },
+          h('p', { class: 'label', id: 'review-question', tabindex: '-1', text: `Let ${name} read and change every memory? Its changes count as yours.` }),
+          h('div', { class: 'actions' },
+            h('button', { type: 'button', class: 'btn', 'aria-disabled': saving, 'data-key': `review-confirm:${device.id}`, onclick: () => setReview(device, true, panel) }, 'Allow'),
+            h('button', { type: 'button', class: 'quiet muted', 'data-key': `review-cancel:${device.id}`, onclick: () => { panel.confirmReview = false; render(); focusByKey(`review-open:${device.id}`); } }, 'Cancel')))
+        : h('div', { class: 'stack' }, h('p', { class: 'val', text: 'Off.' }),
+          h('div', { class: 'actions' }, h('button', { type: 'button', class: 'quiet', 'data-key': `review-open:${device.id}`, onclick: () => { panel.confirmReview = true; render(); document.getElementById('review-question')?.focus?.(); } }, 'Allow review')))),
     // Focus goes to the question, never the destructive button, so a held or
     // repeated Enter on the opener cannot disconnect.
     panel.confirm

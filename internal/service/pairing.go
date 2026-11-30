@@ -258,11 +258,40 @@ func (p *pairingManager) adminDevices(w http.ResponseWriter, r *http.Request) {
 		p.audit.event("device_revoked", r, auditFields{id: input.ID})
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPatch:
+		// Either {device,label} renames a device, or {id,review} grants or
+		// removes review for one credential.
 		var input struct {
 			Device string `json:"device"`
 			Label  string `json:"label"`
+			ID     int64  `json:"id"`
+			Review *bool  `json:"review"`
 		}
-		if readPairingJSON(w, r, &input) != nil || input.Device == "" {
+		if readPairingJSON(w, r, &input) != nil {
+			http.Error(w, "invalid device", http.StatusBadRequest)
+			return
+		}
+		if input.Review != nil || input.ID != 0 {
+			if input.Review == nil || input.ID <= 0 || input.Device != "" || input.Label != "" {
+				http.Error(w, "invalid device", http.StatusBadRequest)
+				return
+			}
+			changed, err := p.store.SetClientTokenReview(r.Context(), input.ID, *input.Review)
+			switch {
+			case err != nil:
+				http.Error(w, "review unavailable", http.StatusServiceUnavailable)
+			case !changed:
+				http.Error(w, "device not found", http.StatusNotFound)
+			default:
+				event := "device_review_removed"
+				if *input.Review {
+					event = "device_review_granted"
+				}
+				p.audit.event(event, r, auditFields{id: input.ID})
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
+		if input.Device == "" {
 			http.Error(w, "invalid device", http.StatusBadRequest)
 			return
 		}

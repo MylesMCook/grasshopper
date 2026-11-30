@@ -35,7 +35,8 @@ func newAuditLog(logger *slog.Logger) *auditLog {
 }
 func auditRoute(r *http.Request) string {
 	switch r.URL.Path {
-	case "/mcp", "/healthz", "/connection", "/pair/start", "/pair/poll", "/visualizer/api/session", "/visualizer/api/session/revoke-all", "/visualizer/api/context", "/visualizer/api/search", "/visualizer/api/record", "/visualizer/api/update", "/visualizer/api/archive", "/visualizer/api/move", "/visualizer/api/startup", "/visualizer/api/export", "/visualizer/api/pairings", "/visualizer/api/devices":
+	case "/mcp", "/healthz", "/connection", "/pair/start", "/pair/poll", "/visualizer/api/session", "/visualizer/api/session/revoke-all", "/visualizer/api/context", "/visualizer/api/search", "/visualizer/api/record", "/visualizer/api/update", "/visualizer/api/archive", "/visualizer/api/move", "/visualizer/api/startup", "/visualizer/api/export", "/visualizer/api/pairings", "/visualizer/api/devices",
+		"/visualizer/api/create", "/visualizer/api/areas", "/visualizer/api/areas/create", "/visualizer/api/areas/project", "/visualizer/api/areas/memory":
 		return r.URL.Path
 	}
 	return "other"
@@ -57,6 +58,10 @@ func (audit *auditLog) event(name string, r *http.Request, fields auditFields) {
 	attrs := []any{"event", name}
 	if r != nil {
 		attrs = append(attrs, "route", auditRoute(r), "peer", auditPeer(r))
+		// An owner action through a review grant names the granted device.
+		if device := reviewer(r); device != "" {
+			attrs = append(attrs, "device", device)
+		}
 	}
 	if fields.action != "" {
 		attrs = append(attrs, "action", fields.action)
