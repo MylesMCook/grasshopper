@@ -141,7 +141,7 @@ func TestWritableDatabaseRejectsBroadUnixPermissions(t *testing.T) {
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openWritableFile(path); err == nil || !strings.Contains(err.Error(), "other users") {
+	if _, _, err := openWritableFile(path); err == nil || !strings.Contains(err.Error(), "other users") {
 		t.Fatalf("writable shared database accepted broad permissions: %v", err)
 	}
 }
@@ -338,11 +338,14 @@ func TestGoWriterConcurrentCorrectionsConflict(t *testing.T) {
 	if err := w1.db.QueryRow("PRAGMA database_list").Scan(new(int), new(string), &actualPath); err != nil {
 		t.Fatal(err)
 	}
-	r2, err := openWritableFile(actualPath)
+	db2, abs, err := openWritableFile(actualPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w2 := &Writer{r2}
+	w2, err := newWriter(db2, abs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer w2.Close()
 	key := "answer-style"
 	base := WriteInput{Scope: Scope{}, Purpose: "preference", Confirmed: true, Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "concurrent synthetic test"}, Key: &key, ExpectedRevision: intPtr(2)}

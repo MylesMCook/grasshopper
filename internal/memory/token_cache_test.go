@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -42,17 +43,27 @@ func TestValidTokenAnswersWhileDatabaseBusyAndChangesAreImmediate(t *testing.T) 
 		t.Fatalf("grant review: %v %v", changed, err)
 	}
 	review(true)
-	// Hold every database connection, as a burst of slow reads would.
-	held, err := w.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
+	// Hold every read and write connection, as a burst of slow requests would.
+	var held []*sql.Conn
+	pools := []*sql.DB{w.db}
+	for range readConnections {
+		pools = append(pools, w.Reader.db)
+	}
+	for _, db := range pools {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
 	}
 	busy, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	valid, validErr := w.ClientTokenValid(busy, token)
 	device, deviceErr := w.ClientTokenDevice(busy, token)
 	reviewDevice, granted, reviewErr := w.ClientTokenReview(busy, token)
-	held.Close()
+	for _, conn := range held {
+		conn.Close()
+	}
 	if validErr != nil || !valid || deviceErr != nil || device != "test-laptop" || reviewErr != nil || reviewDevice != "test-laptop" || !granted {
 		t.Fatalf("valid token waited for a busy database: valid=%v %v device=%q %v review=%q %v %v", valid, validErr, device, deviceErr, reviewDevice, granted, reviewErr)
 	}

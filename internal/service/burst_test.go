@@ -21,9 +21,10 @@ import (
 	"modernc.org/sqlite"
 )
 
-// burstHoldPerWrite is how long each new memory holds the server's database
-// connection in TestBurstOnTheDatabaseLeavesOtherDevicesAnswered.
-const burstHoldPerWrite = 5 * time.Millisecond
+// burstHoldPerWrite is how long each new memory holds the server's write
+// connection in TestAWriteBurstLeavesOtherDevicesReading: long enough that
+// readers queued behind it would wait seconds on any OS.
+const burstHoldPerWrite = 40 * time.Millisecond
 
 func init() {
 	// A trigger in that test's database calls this on every new memory, so a
@@ -49,22 +50,38 @@ type burstHarness struct {
 	mu     sync.Mutex
 }
 
-// newBurstHarness serves a fixture copy with two paired devices and a
-// review client the owner granted. prepare runs on the database file before
-// the server opens it.
+// newBurstHarness serves a fixture copy, opened as the server opens its
+// database (WAL, with the read pool), with two paired devices and a review
+// client the owner granted. prepare runs on the database file before the
+// server opens it.
 func newBurstHarness(t *testing.T, embedder Embedder, inferenceTimeout time.Duration, prepare func(path string)) *burstHarness {
 	t.Helper()
 	source := filepath.Join("..", "..", "tests", "fixtures", "go-compat", "memory.db")
 	path := filepath.Join(t.TempDir(), "burst.db")
-	w, err := memory.OpenWritableCopy(context.Background(), source, path)
+	copied, err := memory.OpenWritableCopy(context.Background(), source, path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	copied.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture mixes vector models; give every memory one two-dimension
+	// vector, (1, 0), so the copy opens as a served database does.
+	if _, err := db.Exec(`UPDATE chunks SET embedding=X'0000803F00000000', embedding_model='fixture-vector' WHERE kind='memory'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 	if prepare != nil {
 		prepare(path)
 	}
+	w, err := memory.OpenWritableExisting(path, "fixture-vector", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	logs := &bytes.Buffer{}
-	handler, err := NewHandler(Backend{Store: w, Embedder: embedder, Model: "synthetic-model", InferenceTimeout: inferenceTimeout, Visualizer: true, Logger: slog.New(slog.NewJSONHandler(logs, nil))}, testToken)
+	handler, err := NewHandler(Backend{Store: w, Embedder: embedder, Model: "fixture-vector", InferenceTimeout: inferenceTimeout, Visualizer: true, Logger: slog.New(slog.NewJSONHandler(logs, nil))}, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,12 +241,10 @@ func TestExcessRequestWaitsThenGets429WhileOthersAreServed(t *testing.T) {
 	}
 }
 
-// Every request shares one database connection. A sustained burst of writes
-// from one credential, each holding that connection a few milliseconds, would
-// keep dozens of them queued ahead of every query another device makes; the
-// per-credential cap keeps that queue short, so the other device's context
-// calls, seven queries each, are answered within a second.
-func TestBurstOnTheDatabaseLeavesOtherDevicesAnswered(t *testing.T) {
+// Writes share one connection, and each new memory here holds it for 40 ms.
+// Another device's context call reads through the read pool, so a sustained
+// burst of writes from one credential does not delay it on any OS.
+func TestAWriteBurstLeavesOtherDevicesReading(t *testing.T) {
 	h := newBurstHarness(t, constantEmbedder{}, 0, func(path string) {
 		db, err := sql.Open("sqlite", path)
 		if err != nil {

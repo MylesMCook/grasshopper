@@ -33,8 +33,20 @@ every record. A `grasshopper-backup` restored to a separate path matched
 revisions and content digests), and a 2.16.1 server on the copy served a
 known memory and an earlier revision.
 
+After CI on Windows showed another device's `context` waiting 2 to 3 seconds
+behind one device's writes, reads moved to a pool of four read-only
+connections. A rebuilt macOS archive was rehearsed the same way: the
+published 2.16.0 server upgraded to it, every memory and revision read back
+identical, rollback and roll-forward kept the data, a new write was
+searchable at once, and the ninth request from a busy connection got 429
+after 6 seconds. During eight seconds of saves from one device, another
+device's slowest `context` call took 3.98 s and 219 ms on 2.16.0 and 582 ms
+and 63 ms on 2.16.1 (the Mac was under heavy unrelated load, so absolute
+times vary).
+
 Not verified: the Linux and Windows server archives beyond building them,
-the live upgrade, and clients behind the private HTTPS proxy.
+the read pool on Windows outside CI, the live upgrade, and clients behind
+the private HTTPS proxy.
 
 ## 2.16.0 rehearsal (November 30)
 

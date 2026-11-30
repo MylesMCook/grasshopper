@@ -65,7 +65,49 @@ type Receipt struct {
 // Writer exposes writes to an explicitly opened SQLite file.
 // OpenWritableExisting opens a service database; OpenWritableCopy makes an
 // isolated copy without changing its source.
-type Writer struct{ *Reader }
+//
+// Writes go through one connection, so they stay serialized. On a WAL
+// database, reads use their own small read-only pool: WAL lets readers run
+// while a write is open, so a burst of slow writes never delays another
+// device's context or search, and a reader still sees every write committed
+// before its query began. Other databases read through the write connection.
+type Writer struct {
+	*Reader
+	db *sql.DB
+}
+
+// readConnections sizes the read-only pool of a WAL database.
+const readConnections = 4
+
+// newWriter adds the read pool to an open write connection when the database
+// uses WAL. It closes db on failure.
+func newWriter(db *sql.DB, abs string, wal bool) (*Writer, error) {
+	if !wal {
+		return &Writer{Reader: &Reader{db: db, tokens: &tokenCache{}}, db: db}, nil
+	}
+	read, err := sql.Open("sqlite", fileURI(abs, "mode=ro&_pragma=busy_timeout(3000)"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	read.SetMaxOpenConns(readConnections)
+	read.SetMaxIdleConns(readConnections)
+	if err := read.Ping(); err != nil {
+		read.Close()
+		db.Close()
+		return nil, err
+	}
+	return &Writer{Reader: &Reader{db: read, tokens: &tokenCache{}}, db: db}, nil
+}
+
+// Close releases the read pool and the write connection.
+func (w *Writer) Close() error {
+	err := w.db.Close()
+	if w.Reader.db != w.db {
+		err = errors.Join(w.Reader.db.Close(), err)
+	}
+	return err
+}
 
 // OpenWritableExisting opens an existing database without creating or
 // migrating it. It rejects memory rows with missing embeddings or vectors
@@ -74,26 +116,26 @@ func OpenWritableExisting(path, model string, dimensions int) (*Writer, error) {
 	if model == "" || dimensions < 1 || dimensions > 4096 {
 		return nil, errors.New("valid model and dimensions required")
 	}
-	reader, err := openWritableFile(path)
+	db, abs, err := openWritableFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var incompatible int
-	if err := reader.db.QueryRow(`SELECT count(*) FROM chunks WHERE kind='memory'
+	if err := db.QueryRow(`SELECT count(*) FROM chunks WHERE kind='memory'
  AND (embedding IS NULL OR embedding_model<>? OR length(embedding)<>?)`, model, dimensions*4).Scan(&incompatible); err != nil {
-		reader.Close()
+		db.Close()
 		return nil, err
 	}
 	if incompatible != 0 {
-		reader.Close()
+		db.Close()
 		return nil, fmt.Errorf("%d memory rows need shadow re-embedding before Go can serve this database", incompatible)
 	}
 	var journalMode string
-	if err := reader.db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil || journalMode != "wal" {
-		reader.Close()
+	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil || journalMode != "wal" {
+		db.Close()
 		return nil, fmt.Errorf("could not enable WAL journal mode: %v", err)
 	}
-	return &Writer{reader}, nil
+	return newWriter(db, abs, true)
 }
 
 // OpenWritableCopy makes a consistent SQLite snapshot with VACUUM INTO.
@@ -132,55 +174,62 @@ func OpenWritableCopy(ctx context.Context, source, destination string) (*Writer,
 		}
 		return nil, err
 	}
-	reader, err := openWritableFile(destination)
+	// The copy keeps its source's journal mode and reads through the write
+	// connection; only a WAL database gets a read pool.
+	db, abs, err := openWritableFile(destination)
 	if err != nil {
 		_ = os.Remove(destination)
 		return nil, err
 	}
-	return &Writer{reader}, nil
+	var journalMode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return newWriter(db, abs, journalMode == "wal")
 }
 
-func openWritableFile(path string) (*Reader, error) {
+func openWritableFile(path string) (*sql.DB, string, error) {
 	// A missing schema is an error, not an invitation to create a second format.
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("database is not a regular file")
+		return nil, "", errors.New("database is not a regular file")
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("database must not be readable or writable by other users")
+		return nil, "", errors.New("database must not be readable or writable by other users")
 	}
 	uri := fileURI(abs, "mode=rw&_txlock=immediate")
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec("PRAGMA busy_timeout=3000"); err != nil {
 		db.Close()
-		return nil, err
+		return nil, "", err
 	}
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('chunks') WHERE name='memory_scope'").Scan(&count); err != nil || count != 1 {
 		db.Close()
-		return nil, errors.New("shared-memory schema missing")
+		return nil, "", errors.New("shared-memory schema missing")
 	}
 	var check string
 	if err := db.QueryRow("PRAGMA quick_check").Scan(&check); err != nil {
 		db.Close()
-		return nil, err
+		return nil, "", err
 	}
 	if check != "ok" {
 		db.Close()
-		return nil, fmt.Errorf("database quick_check failed: %s", check)
+		return nil, "", fmt.Errorf("database quick_check failed: %s", check)
 	}
-	return &Reader{db: db, tokens: &tokenCache{}}, nil
+	return db, abs, nil
 }
 
 func validateProvenance(p Provenance) error {
