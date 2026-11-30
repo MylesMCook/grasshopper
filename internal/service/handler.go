@@ -150,6 +150,9 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 	if err := backend.Store.EnsureFacetSchema(upgradeCtx); err != nil {
 		return nil, err
 	}
+	if err := backend.Store.EnsureReviewSchema(upgradeCtx); err != nil {
+		return nil, err
+	}
 	if backend.Visualizer {
 		if err := backend.Store.EnsureOwnerSessionSchema(upgradeCtx); err != nil {
 			return nil, err
@@ -405,6 +408,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			"/visualizer/api/create":             visualizerCreate(backend.Store, saveMemory, audit),
 			"/visualizer/api/update":             visualizerUpdate(backend.Store, saveMemory, audit),
 			"/visualizer/api/archive":            visualizerArchive(backend.Store, audit),
+			"/visualizer/api/review":             visualizerReview(backend.Store, audit),
 			"/visualizer/api/move":               visualizerMove(backend.Store, moveMemory, audit),
 			"/visualizer/api/startup":            visualizerStartup(backend.Store),
 			"/visualizer/api/export":             visualizerExport(backend.Store),

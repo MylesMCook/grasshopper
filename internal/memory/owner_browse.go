@@ -23,17 +23,29 @@ func ownerPurposeFilter(purpose, prefix string) string {
 	return " AND " + prefix + "purpose='" + purpose + "'"
 }
 
-func ownerViewFilter(scope BrowseScope) string {
+// ownerViewFilter returns the SQL condition for the owner's view and its
+// arguments. Review takes a due-date cutoff; see reviews.go.
+func (r *Reader) ownerViewFilter(ctx context.Context, scope BrowseScope) (string, []any, error) {
 	filter := ownerPurposeFilter(scope.Purpose, "")
 	switch scope.View {
 	case ViewReview:
-		filter += " AND archived=0 AND confirmed=0 AND purpose<>'handoff'"
+		due, args, err := r.reviewFilter(ctx)
+		return filter + " AND archived=0 AND (" + due + ")", args, err
 	case ViewArchived:
-		filter += " AND archived=1"
+		return filter + " AND archived=1", nil, nil
 	default:
-		filter += " AND archived=0"
+		return filter + " AND archived=0", nil, nil
 	}
-	return filter
+}
+
+// reviewFilter selects what waits on the owner: unkept suggestions other than
+// handoffs, and kept decisions and lessons due for review.
+func (r *Reader) reviewFilter(ctx context.Context) (string, []any, error) {
+	table, err := r.hasReviewTable(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	return "(confirmed=0 AND purpose<>'handoff') OR " + reviewDueSQL(table), []any{reviewCutoff()}, nil
 }
 
 // BrowseReferences captures an ordered immutable revision set in one SQLite
@@ -44,8 +56,12 @@ func (r *Reader) BrowseReferences(ctx context.Context, scope BrowseScope, maximu
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	args := append(ownerScopeArgs(scope), maximum+1)
-	rows, err := r.db.QueryContext(ctx, ownerRowsCTE+`SELECT id,revision,memory_scope FROM owner_rows WHERE `+ownerScopePredicate+ownerViewFilter(scope)+` ORDER BY CASE purpose WHEN 'preference' THEN 0 WHEN 'decision' THEN 1 WHEN 'lesson' THEN 2 WHEN 'handoff' THEN 3 ELSE 4 END,updated_at DESC,id DESC LIMIT ?`, args...)
+	filter, filterArgs, err := r.ownerViewFilter(ctx, scope)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	args := append(append(ownerScopeArgs(scope), filterArgs...), maximum+1)
+	rows, err := r.db.QueryContext(ctx, ownerRowsCTE+`SELECT id,revision,memory_scope FROM owner_rows WHERE `+ownerScopePredicate+filter+` ORDER BY CASE purpose WHEN 'preference' THEN 0 WHEN 'decision' THEN 1 WHEN 'lesson' THEN 2 WHEN 'handoff' THEN 3 ELSE 4 END,updated_at DESC,id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -74,17 +90,26 @@ func (r *Reader) WalkOwnerExport(ctx context.Context, scope BrowseScope, include
 	if _, err := scope.Key(); err != nil || scope.Legacy || !validOwnerPurpose(scope.Purpose) || (scope.View != "" && scope.View != ViewReview && scope.View != ViewArchived) {
 		return errors.New("invalid export filters")
 	}
-	filter := ownerViewFilter(scope)
+	filter, filterArgs, err := r.ownerViewFilter(ctx, scope)
+	if err != nil {
+		return err
+	}
 	if includeArchived && scope.View != ViewArchived {
 		filter = ownerPurposeFilter(scope.Purpose, "")
 		if scope.View == ViewReview {
-			filter += " AND (archived=1 OR (archived=0 AND confirmed=0 AND purpose<>'handoff'))"
+			due, args, err := r.reviewFilter(ctx)
+			if err != nil {
+				return err
+			}
+			filter, filterArgs = filter+" AND (archived=1 OR (archived=0 AND ("+due+")))", args
+		} else {
+			filterArgs = nil
 		}
 	}
 	// Scope enumeration and content selection must be in the same SQLite
 	// statement. Two independent reads can combine old scope keys with newer
 	// content, producing an export that never existed at any point in time.
-	rows, err := r.db.QueryContext(ctx, ownerRowsCTE+"SELECT "+recordColumns+` FROM owner_rows WHERE `+ownerScopePredicate+filter+` ORDER BY id`, ownerScopeArgs(scope)...)
+	rows, err := r.db.QueryContext(ctx, ownerRowsCTE+"SELECT "+recordColumns+` FROM owner_rows WHERE `+ownerScopePredicate+filter+` ORDER BY id`, append(ownerScopeArgs(scope), filterArgs...)...)
 	if err != nil {
 		return err
 	}
@@ -101,12 +126,16 @@ func (r *Reader) WalkOwnerExport(ctx context.Context, scope BrowseScope, include
 	return rows.Err()
 }
 
-// OwnerMemoryVersion changes for every committed memory creation or revision.
-// It is independent of bounded preview details and contains no memory text.
+// OwnerMemoryVersion changes for every committed memory creation or revision
+// and every review the owner marks, which adds no revision. It is independent
+// of bounded preview details and contains no memory text.
 func (r *Reader) OwnerMemoryVersion(ctx context.Context) (string, error) {
 	var count, revisions int64
-	err := r.db.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(revision),0) FROM chunks WHERE kind='memory'`).Scan(&count, &revisions)
-	return fmt.Sprintf("%d:%d:", count, revisions), err
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(revision),0) FROM chunks WHERE kind='memory'`).Scan(&count, &revisions); err != nil {
+		return "", err
+	}
+	reviews, err := r.reviewVersion(ctx)
+	return fmt.Sprintf("%d:%d:%s", count, revisions, reviews), err
 }
 
 // BrowseChoices returns owner filter choices without materializing record rows.

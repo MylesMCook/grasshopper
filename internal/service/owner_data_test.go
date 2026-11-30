@@ -384,8 +384,8 @@ func TestReviewExportIncludesArchivedWhenRequested(t *testing.T) {
 		if record.Title == "Pending lesson" {
 			foundPending = true
 		}
-		if !record.Archived && record.Confirmed {
-			t.Fatalf("review exported confirmed active %+v", record)
+		if record.Title == "Settled lesson" {
+			t.Fatalf("review exported a kept memory that is not due %+v", record)
 		}
 	}
 	if status != 200 || !foundArchive || !foundPending {

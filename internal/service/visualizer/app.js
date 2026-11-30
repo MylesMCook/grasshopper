@@ -125,6 +125,7 @@ function versionBlock(record, older) {
     h('p', { class: `version-text${long && !open ? ' clamp' : ''}`, text: older.content }),
     long ? h('button', { type: 'button', class: 'quiet muted more', 'data-key': `version:${key}`, 'aria-expanded': String(open), onclick: toggle }, open ? 'Show less' : 'Show all') : null);
 }
+function longDate(value) { const date = day(value); return date ? date.toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''; }
 function shortDate(value) { const date = day(value); return date ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''; }
 function relDate(value, now = new Date()) {
   const days = daysAgo(value, now);
@@ -606,8 +607,13 @@ async function write(path, body, { onDone, onConflict, refresh = true } = {}) {
 }
 function refreshAfterWrite() { state.etags = {}; refreshIndex(); refreshPage(); }
 
+// Keeping a new memory confirms it. Keeping a kept one that came due for
+// review marks it reviewed and adds no version.
 function keep(record, refresh = true) {
-  return write('/visualizer/api/update', { id: record.id, expected_revision: record.revision, action: 'confirm' }, {
+  const [path, body] = record.review_due
+    ? ['/visualizer/api/review', { id: record.id, expected_revision: record.revision }]
+    : ['/visualizer/api/update', { id: record.id, expected_revision: record.revision, action: 'confirm' }];
+  return write(path, body, {
     onDone: () => { say(`Kept “${record.title}”.`); advanceReview(record.id); }, refresh
   });
 }
@@ -895,7 +901,9 @@ function section(label, children, cls = '') {
 
 function suggestionRow(record) {
   // Compare only the opened suggestion in panelBody, not every pair on redraw.
-  const meta = [by(record), relDate(record.updated_at), outside(record) && 'after reading outside content'].filter(Boolean).join(' · ');
+  // A kept memory due for review says where it applies and when it was last reviewed.
+  const meta = (record.review_due ? [projectName(record.scope?.project), `last reviewed ${longDate(record.reviewed_at)}`]
+    : [by(record), relDate(record.updated_at)]).concat(outside(record) ? ['after reading outside content'] : []).filter(Boolean).join(' · ');
   return h('div', { class: 'row-inline' }, row(record, { meta }),
     h('span', { class: 'actions tight' },
       h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': `keep:${record.id}`, 'aria-label': `Keep ${record.title}`, onclick: () => keep(record) }, 'Keep'),
@@ -998,8 +1006,13 @@ function newPage() {
     const records = state.page.records;
     if (!records.length) return h('div', { class: 'done' }, h('h1', { id: 'page-title', text: "You're caught up" }),
       h('p', { class: 'reading muted', text: 'New things your agents notice show up here.' }));
+    // Kept decisions and lessons nobody reviewed in 180 days come back after the new ones.
+    const due = records.filter(record => record.review_due);
+    const fresh = records.filter(record => !record.review_due);
+    const sub = !due.length ? `${records.length} waiting · agents load them at startup only after you keep them`
+      : `${fresh.length} new · ${due.length} due for review`;
     return [h('div', { class: 'head' },
-      h('div', {}, h('h1', { id: 'page-title', text: 'New' }), h('p', { class: 'meta sub', text: `${records.length} waiting · agents load them at startup only after you keep them` })),
+      h('div', {}, h('h1', { id: 'page-title', text: 'New' }), h('p', { class: 'meta sub', text: sub })),
       state.confirmKeepAll ? null : h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': 'keep-all-open',
         onclick: () => { state.confirmKeepAll = true; render(); document.getElementById('keep-all-question')?.focus?.(); } }, 'Keep all')),
     // As with Disconnect, focus goes to the question, never the confirming button.
@@ -1010,10 +1023,11 @@ function newPage() {
         h('button', { type: 'button', class: 'quiet muted', 'data-key': 'keep-all-cancel', onclick: () => { state.confirmKeepAll = false; render(); focusByKey('keep-all-open'); } }, 'Cancel'))) : null,
     banner(),
     // By name, not recency: keeping one must not move the rest.
-    places(records, [null]).map(project => {
-      const items = records.filter(record => (record.scope?.project || null) === project);
+    places(fresh, [null]).map(project => {
+      const items = fresh.filter(record => (record.scope?.project || null) === project);
       return items.length ? section(projectName(project), items.map(record => suggestionRow(record))) : null;
-    })];
+    }),
+    due.length ? section('Due for review', due.map(record => suggestionRow(record))) : null];
   });
 }
 
@@ -1182,11 +1196,13 @@ function memoryPanel(panel) {
         h('button', { type: 'button', class: 'quiet muted', onclick: back }, 'Cancel')))];
   }
   const isNew = !record.confirmed && record.purpose !== 'handoff' && !record.archived;
+  // A kept decision or lesson nobody reviewed in 180 days: Keep marks it reviewed.
+  const due = Boolean(record.review_due) && !record.archived;
   const similar = isNew ? similarTo(record, [...(state.index?.records || []), ...(state.page?.records || [])]) : null;
   // Moving changes only the project; a device or platform restriction stays.
   const actions = record.archived
     ? [h('button', { type: 'button', class: 'btn', 'aria-disabled': saving, onclick: () => restore(record) }, 'Restore')]
-    : isNew
+    : isNew || due
       ? [h('button', { type: 'button', class: 'btn', 'aria-disabled': saving, onclick: () => keep(record) }, 'Keep'),
         h('button', { type: 'button', class: 'quiet', onclick: () => startEdit(panel) }, 'Edit'),
         h('button', { type: 'button', class: 'quiet muted', 'aria-disabled': saving, onclick: () => discard(record) }, 'Discard')]
@@ -1198,6 +1214,7 @@ function memoryPanel(panel) {
     h('p', { class: 'reading full', text: record.content }),
     h('div', { class: 'actions' }, actions),
     similar ? section('Similar', [row(similar), h('button', { type: 'button', class: 'quiet more', 'aria-disabled': saving, onclick: () => keepAndReplace(record, similar) }, 'Keep and replace it')], 'warn') : null,
+    due ? section('Review', h('p', { class: 'val' }, 'Due for review', h('span', { class: 'meta', text: `Last reviewed ${longDate(record.reviewed_at)}` })), 'warn') : null,
     section('Applies to', h('p', { class: 'val' }, whereLabel(record.scope), record.scope?.project ? h('span', { class: 'meta', text: record.scope.project }) : null)),
     record.archived || record.purpose === 'handoff' ? null : section('Area', areaNames().length ? h('div', { class: 'stack' },
       h('select', { 'aria-label': 'Area', 'aria-disabled': saving, onchange: event => setMemoryArea(record, { area: event.target.value }) },

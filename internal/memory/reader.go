@@ -115,8 +115,9 @@ type BrowseScope struct {
 	Purpose string `json:"purpose"`
 }
 
-// Owner list views. Review omits handoffs: they load at startup unconfirmed
-// by design, so they never wait on the owner's decision.
+// Owner list views. Review lists unkept suggestions and kept decisions and
+// lessons due for review (reviews.go). It omits handoffs: they load at
+// startup unconfirmed by design, so they never wait on the owner's decision.
 const (
 	ViewReview   = "review"
 	ViewArchived = "archived"
@@ -159,6 +160,10 @@ type Record struct {
 	// facets.go. They are never part of the memory's scope key.
 	Area       string `json:"area,omitempty"`
 	Everywhere bool   `json:"everywhere,omitempty"`
+	// ReviewedAt and ReviewDue are set only for the owner's view; see
+	// reviews.go. ReviewedAt is a kept decision's or lesson's last review.
+	ReviewedAt string `json:"reviewed_at,omitempty"`
+	ReviewDue  bool   `json:"review_due,omitempty"`
 }
 
 // Reference identifies an omitted record without repeating its content.
@@ -396,8 +401,9 @@ func (r *Reader) ownerRecord(ctx context.Context, id int64, revision *int64, vis
 	return getInTx(ctx, tx, exact, id, revision)
 }
 
-// BrowseCounts reports how many memories await the owner's review and how many
-// are archived within the owner's project, device and platform filter.
+// BrowseCounts reports how many memories await the owner's review, new or due,
+// and how many are archived within the owner's project, device and platform
+// filter.
 func (r *Reader) BrowseCounts(ctx context.Context, scope BrowseScope) (review, archived int, err error) {
 	keys, _, _, err := r.browseScopeKeys(ctx, scope, true)
 	if err != nil {
@@ -407,10 +413,14 @@ func (r *Reader) BrowseCounts(ctx context.Context, scope BrowseScope) (review, a
 	if err != nil {
 		return 0, 0, err
 	}
+	table, err := r.hasReviewTable(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
 	err = r.db.QueryRowContext(ctx, `SELECT
- COALESCE(SUM(archived=0 AND confirmed=0 AND purpose<>'handoff'),0),
+ COALESCE(SUM((archived=0 AND confirmed=0 AND purpose<>'handoff') OR `+reviewDueSQL(table)+`),0),
  COALESCE(SUM(archived=1),0)
- FROM chunks WHERE kind='memory' AND memory_scope IN (SELECT value FROM json_each(?))`+ownerPurposeFilter(scope.Purpose, ""), string(keyJSON)).Scan(&review, &archived)
+ FROM chunks WHERE kind='memory' AND memory_scope IN (SELECT value FROM json_each(?))`+ownerPurposeFilter(scope.Purpose, ""), reviewCutoff(), string(keyJSON)).Scan(&review, &archived)
 	return review, archived, err
 }
 
@@ -718,17 +728,21 @@ func (r *Reader) StartupPreview(ctx context.Context, scope Scope, budget int) (S
 }
 
 func (r *Reader) browseKeys(ctx context.Context, keys []string, budget int, view string, purpose ...string) (Page, error) {
-	filter, archived := "", false
+	filter, archived, args := "", false, []any{}
 	switch view {
 	case ViewReview:
-		filter = " AND confirmed=0 AND purpose<>'handoff'"
+		table, err := r.hasReviewTable(ctx)
+		if err != nil {
+			return Page{}, err
+		}
+		filter, args = " AND ((confirmed=0 AND purpose<>'handoff') OR "+reviewDueSQL(table)+")", []any{reviewCutoff()}
 	case ViewArchived:
 		archived = true
 	}
 	if len(purpose) > 0 {
 		filter += ownerPurposeFilter(purpose[0], "")
 	}
-	records, err := r.scopedRecords(ctx, keys, filter, archived)
+	records, err := r.scopedRecords(ctx, keys, filter, archived, args...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -750,15 +764,16 @@ func previewRecords(records []Record) []Record {
 }
 
 // scopedRecords lists records in the given scope keys, active or archived,
-// narrowed by an extra SQL condition that never contains caller input.
-func (r *Reader) scopedRecords(ctx context.Context, keys []string, filter string, archived bool) ([]Record, error) {
+// narrowed by an extra SQL condition that never contains caller input and
+// takes filterArgs.
+func (r *Reader) scopedRecords(ctx context.Context, keys []string, filter string, archived bool, filterArgs ...any) ([]Record, error) {
 	keyJSON, err := json.Marshal(keys)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, "SELECT "+recordColumns+` FROM chunks WHERE kind='memory' AND archived=?
  AND memory_scope IN (SELECT value FROM json_each(?))`+filter+`
- ORDER BY CASE purpose WHEN 'preference' THEN 0 WHEN 'decision' THEN 1 WHEN 'lesson' THEN 2 WHEN 'handoff' THEN 3 ELSE 4 END, updated_at DESC,id DESC`, archived, string(keyJSON))
+ ORDER BY CASE purpose WHEN 'preference' THEN 0 WHEN 'decision' THEN 1 WHEN 'lesson' THEN 2 WHEN 'handoff' THEN 3 ELSE 4 END, updated_at DESC,id DESC`, append([]any{archived, string(keyJSON)}, filterArgs...)...)
 	if err != nil {
 		return nil, err
 	}
