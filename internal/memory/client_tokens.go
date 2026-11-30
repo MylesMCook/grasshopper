@@ -85,28 +85,43 @@ func (w *Writer) AddClientToken(ctx context.Context, device string, hash [sha256
 // ClientTokenValid hashes a raw token and reports whether an unrevoked
 // matching token exists.
 func (r *Reader) ClientTokenValid(ctx context.Context, token string) (bool, error) {
-	hash := sha256.Sum256([]byte(token))
-	var exists bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM client_tokens WHERE token_hash=? AND revoked_at IS NULL)`, hash[:]).Scan(&exists)
-	return exists, err
+	device, err := r.ClientTokenDevice(ctx, token)
+	return device != "", err
 }
 
 // ClientTokenDevice returns the registered device for an active credential.
 // Empty means no matching active token; neither hashes nor other devices escape.
+// A token found active is remembered briefly (see tokenCache), so a database
+// kept busy by one client does not delay other clients' authentication.
 func (r *Reader) ClientTokenDevice(ctx context.Context, token string) (string, error) {
 	hash := sha256.Sum256([]byte(token))
+	if entry, ok := r.tokens.get(hash); ok {
+		return entry.device, nil
+	}
+	generation := r.tokens.generation()
 	var device string
 	err := r.db.QueryRowContext(ctx, `SELECT device FROM client_tokens WHERE token_hash=? AND revoked_at IS NULL`, hash[:]).Scan(&device)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
+	}
+	if tokenLookupDone != nil {
+		tokenLookupDone()
+	}
+	if err == nil {
+		r.tokens.put(hash, cachedToken{device: device}, generation)
 	}
 	return device, err
 }
 
 // ClientTokenReview returns the device for an active credential and whether
 // the owner granted it review. An empty device means no active token matched.
+// Like ClientTokenDevice, it remembers an active token's answer briefly.
 func (r *Reader) ClientTokenReview(ctx context.Context, token string) (string, bool, error) {
 	hash := sha256.Sum256([]byte(token))
+	if entry, ok := r.tokens.get(hash); ok && entry.reviewKnown {
+		return entry.device, entry.review, nil
+	}
+	generation := r.tokens.generation()
 	var device string
 	var review bool
 	err := r.db.QueryRowContext(ctx, `SELECT t.device, g.token_id IS NOT NULL FROM client_tokens t
@@ -114,12 +129,21 @@ func (r *Reader) ClientTokenReview(ctx context.Context, token string) (string, b
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
+	if tokenLookupDone != nil {
+		tokenLookupDone()
+	}
+	if err == nil {
+		r.tokens.put(hash, cachedToken{device: device, review: review, reviewKnown: true}, generation)
+	}
 	return device, review, err
 }
 
 // SetClientTokenReview grants or removes review for an active credential. It
 // reports false for an unknown or revoked ID. Repeating either is a no-op.
 func (w *Writer) SetClientTokenReview(ctx context.Context, id int64, review bool) (bool, error) {
+	// Forget remembered grants once the change has committed or failed, before
+	// it returns, so the device's next request sees it.
+	defer w.tokens.clear()
 	if id <= 0 {
 		return false, errors.New("invalid client token ID")
 	}
@@ -178,6 +202,9 @@ func (r *Reader) ListClientTokens(ctx context.Context) ([]ClientToken, error) {
 // RevokeClientToken marks an active token as revoked and removes its review
 // grant. It reports false for an unknown or already revoked ID.
 func (w *Writer) RevokeClientToken(ctx context.Context, id int64) (bool, error) {
+	// Forget remembered tokens once the revoke has committed or failed, before
+	// it returns, so the revoked device is refused on its next request.
+	defer w.tokens.clear()
 	if id <= 0 {
 		return false, errors.New("invalid client token ID")
 	}

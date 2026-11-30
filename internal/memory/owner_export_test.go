@@ -81,7 +81,7 @@ func TestOwnerExportKeepsOneSnapshotWhileNewScopeAndContentCommit(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	concurrent, err := openWritableFile(path)
+	concurrent, _, err := openWritableFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOwnerExportKeepsOneSnapshotWhileNewScopeAndContentCommit(t *testing.T) 
 		if record.ID != saved.ID {
 			return nil
 		}
-		tx, err := concurrent.db.BeginTx(ctx, nil)
+		tx, err := concurrent.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}

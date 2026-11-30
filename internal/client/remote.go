@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,10 +18,23 @@ import (
 
 const unavailable = "Grasshopper unavailable; persistence not acknowledged. Do not automatically retry writes."
 
+// busy is what an agent sees when the server is still busy with this
+// connection's other requests after one wait and resend. A write sent again
+// later with the same request ID is applied at most once.
+const busy = "Grasshopper busy, retry shortly; persistence not acknowledged. Retry a write with the same request_id and payload."
+
 // ErrAuthenticationRejected reports a 401 or 403 from the backend.
 // Callers can use errors.Is to distinguish rejection from transport failure.
 var ErrAuthenticationRejected = errors.New("backend authentication rejected")
 var ErrNetworkRestricted = errors.New("client sandbox blocked network access")
+
+// ErrBackendBusy reports that the server answered 429 twice: every agent on
+// this machine shares one connection, and the server limits how many of its
+// requests run at once.
+var ErrBackendBusy = errors.New("backend busy")
+
+// maxRetryAfter bounds how long a request waits on the server's Retry-After.
+const maxRetryAfter = 5 * time.Second
 
 // Remote holds a negotiated MCP protocol and session ID for one backend.
 // Its requests must be sequential because they update that state.
@@ -44,7 +58,9 @@ func NewRemote(config Config) (*Remote, error) {
 	}
 	return &Remote{
 		endpoint: endpoint.String(), token: token, protocol: "2025-03-26",
-		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		// An attempt may wait up to six seconds for a turn on a busy server
+		// before it is served or refused; callers bound the whole call.
+		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
 
@@ -76,32 +92,54 @@ func (r *Remote) Request(ctx context.Context, body []byte) ([]byte, bool, error)
 	if err != nil {
 		return nil, false, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, false, err
-	}
 	if version == "" {
 		version = r.protocol
 	}
-	request.Header.Set("Authorization", "Bearer "+r.token)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json, text/event-stream")
-	request.Header.Set("MCP-Protocol-Version", version)
-	if method != "" {
-		request.Header.Set("Mcp-Method", method)
-	}
-	if name != "" {
-		request.Header.Set("Mcp-Name", name)
-	}
-	if r.session != "" {
-		request.Header.Set("Mcp-Session-Id", r.session)
-	}
-	response, err := r.client.Do(request)
-	if err != nil {
-		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-			return nil, false, ErrNetworkRestricted
+	// A 429 means the server is busy with this connection's other requests.
+	// Wait its Retry-After and send the same message once more; request IDs
+	// make a resent write safe.
+	var response *http.Response
+	for attempt := 1; ; attempt++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, false, err
 		}
-		return nil, false, errors.New("backend unavailable")
+		request.Header.Set("Authorization", "Bearer "+r.token)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		request.Header.Set("MCP-Protocol-Version", version)
+		if method != "" {
+			request.Header.Set("Mcp-Method", method)
+		}
+		if name != "" {
+			request.Header.Set("Mcp-Name", name)
+		}
+		if r.session != "" {
+			request.Header.Set("Mcp-Session-Id", r.session)
+		}
+		response, err = r.client.Do(request)
+		if err != nil {
+			if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+				return nil, false, ErrNetworkRestricted
+			}
+			return nil, false, errors.New("backend unavailable")
+		}
+		if response.StatusCode != http.StatusTooManyRequests {
+			break
+		}
+		wait := retryAfter(response.Header.Get("Retry-After"))
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		response.Body.Close()
+		if deadline, ok := ctx.Deadline(); attempt > 1 || (ok && time.Until(deadline) < wait) {
+			return nil, false, ErrBackendBusy
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, false, ErrBackendBusy
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusAccepted {
@@ -144,6 +182,16 @@ func (r *Remote) Request(ctx context.Context, body []byte) ([]byte, bool, error)
 		r.protocol = envelope.Result.ProtocolVersion
 	}
 	return reply, true, nil
+}
+
+// retryAfter reads a 429's Retry-After in whole seconds, from one second up
+// to maxRetryAfter. A missing or unreadable value waits one second.
+func retryAfter(header string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds < 1 {
+		return time.Second
+	}
+	return min(time.Duration(seconds)*time.Second, maxRetryAfter)
 }
 
 func matchingSSE(stream io.Reader, id json.RawMessage) ([]byte, error) {

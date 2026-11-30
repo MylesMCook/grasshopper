@@ -1,6 +1,6 @@
 {
   "name": "grasshopper-pi",
-  "version": "2.16.0",
+  "version": "2.16.1",
   "private": true,
   "description": "Grasshopper memory for Pi: one private server, shared memory across your coding agents and machines.",
   "license": "MIT",

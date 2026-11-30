@@ -186,6 +186,14 @@ send `Cache-Control: no-store`. Errors are plain text with the status shown.
 `/visualizer/api/devices` stay owner-only and return 401 to a review client
 (signing in without an `Origin` returns 403, as for anyone).
 
+One credential can have at most eight MCP and memory-API requests open at
+once, counted together. The limit is per connection, not per agent: every
+agent on a machine shares that machine's connection, so a review client
+pairs on its own. A ninth request waits up to six seconds for a slot, then
+gets 429 with `Retry-After: 1`; wait that long and send it again. Keep at
+most eight requests in flight so other agents are answered during a long
+listing. Signing in at `/visualizer/api/session` is never limited this way.
+
 ### Checking for the grant
 
 `GET /connection` with the device token returns

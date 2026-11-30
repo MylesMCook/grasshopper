@@ -188,7 +188,10 @@ type Page struct {
 }
 
 // Reader provides scoped read operations over a SQLite database.
-type Reader struct{ db *sql.DB }
+type Reader struct {
+	db     *sql.DB
+	tokens *tokenCache
+}
 
 // OpenReadOnly opens an existing regular database file without migration.
 func OpenReadOnly(path string) (*Reader, error) {

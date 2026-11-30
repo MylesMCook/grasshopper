@@ -1,5 +1,9 @@
 # Grasshopper for Pi
 
+## [2.16.1]
+
+- No changes for Pi; the package version follows the Grasshopper release.
+
 ## [2.16.0]
 
 - No changes for Pi; the package version follows the Grasshopper release.
