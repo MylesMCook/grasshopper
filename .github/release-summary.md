@@ -1,15 +1,14 @@
-Grasshopper 2.15.0
+Grasshopper 2.16.0
 
-Handoffs are per project, and memory you saved after reading outside content
-says so.
+An app you use to review memory, such as pub, can now work on your memory
+directly once you allow it.
 
-- Each project keeps its own latest handoff, capped at 600 characters. The
-  shared memory policy agents follow is shorter and stricter about what to
-  save; it is built into the client, so every agent gets it with this update.
-- A memory saved after an agent used web search, fetch or another MCP server is
-  marked in the memory view, so you can check it before keeping it. Grasshopper
-  for Pi sets this on its own.
-- Kept decisions and lessons come back for review after 180 days, so old ones
-  can be confirmed or archived.
-- `--allowed-proxy-host` takes a comma-separated list, so a server can move to
-  a new private address without cutting off clients still on the old one.
+- Pair the app like any agent, then turn on review for it in the memory view's
+  Agents page. It can then list, search, keep, edit, move and archive your
+  memories with its own connection, as the memory view does.
+- Changes it makes count as yours (the memory view shows "you, in pub"), and
+  the audit log names the app. Export, pairing and device management stay
+  with you.
+- Turning review off or disconnecting the app ends its access on its next
+  request; pairing it again starts without review.
+- Agents can no longer save memories that look like yours.

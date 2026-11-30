@@ -6,6 +6,35 @@ has never been verified. Per-release detail lives in each
 history (the full log up to 2.8.5 is in
 [the 2.8.5 tree](https://github.com/MylesMCook/grasshopper/blob/v2.8.5/docs/memory-acceptance.md)).
 
+## 2.16.0 rehearsal (November 30)
+
+On macOS, with a synthetic database and a temporary launchd job, plist and
+folders: all seven archives built with `grasshopper-bundle` as the release
+workflow does (Linux and Windows cross-compiled with `zig cc`). The published
+2.15.0 server's `upgrade --to 2.16.0` used the locally built archive, backed
+up and verified the database, moved the plist onto `current` and switched. 2.16.0 added `client_token_review`, and every 2.15.0 memory and
+earlier revision read back identical; a device paired on 2.15.0 kept MCP.
+A newly paired device got `review:false` and 401 on the owner API until
+`PATCH /visualizer/api/devices` with the master token granted review (a
+device bearer got 401, no `Origin` 403). With its own token it then listed
+all 12 active memories across three projects and global in four pages of
+three (`after`/`next`), read an earlier revision, got 403 for a foreign
+`Origin` and 401 on export, area setup and devices; MCP `store` refused the
+harness names `owner-review` and `memory-view`, and a memory it created was a
+kept `owner-review` memory naming the device. Removing the grant gave 401 on
+the next request with MCP unchanged; disconnecting gave 401 on `/connection`
+and deleted the grant row. After `upgrade --rollback`, 2.15.0 served the same
+database with a live grant row present: identical reads, the grant-written
+memory, a new write searchable at once, and the granted device limited to
+MCP. Rolling forward kept that grant; a device disconnected on 2.15.0, whose
+grant row 2.15.0 leaves behind, stayed at 401 on 2.16.0. A `grasshopper-backup`
+restored to a separate path matched (quick_check and integrity_check ok, 15
+records, 17 revisions, same IDs, revisions, content digest and SHA-256), and
+a 2.16.0 server on the copy served a known memory and an earlier revision.
+
+Not verified: the Linux and Windows server archives beyond building them, and
+the live upgrade.
+
 ## 2.15.0 rehearsal (November 30)
 
 On macOS, with a synthetic database and a temporary launchd job, plist and
