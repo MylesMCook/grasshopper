@@ -100,13 +100,20 @@ func newWriter(db *sql.DB, abs string, wal bool) (*Writer, error) {
 	return &Writer{Reader: &Reader{db: read, tokens: &tokenCache{}}, db: db}, nil
 }
 
-// Close releases the read pool and the write connection.
+// Close releases the read pool, then the write connection. SQLite folds the
+// WAL back into the database file only when its last connection closes, and
+// the read-only pool cannot do that, so the pool closes first. The write
+// connection also checkpoints explicitly, so a copy of the database file
+// alone holds every save even if a checkpoint on close is skipped.
 func (w *Writer) Close() error {
-	err := w.db.Close()
+	var err error
 	if w.Reader.db != w.db {
-		err = errors.Join(w.Reader.db.Close(), err)
+		err = w.Reader.db.Close()
 	}
-	return err
+	if _, checkpointErr := w.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); checkpointErr != nil {
+		err = errors.Join(err, checkpointErr)
+	}
+	return errors.Join(err, w.db.Close())
 }
 
 // OpenWritableExisting opens an existing database without creating or
@@ -174,8 +181,9 @@ func OpenWritableCopy(ctx context.Context, source, destination string) (*Writer,
 		}
 		return nil, err
 	}
-	// The copy keeps its source's journal mode and reads through the write
-	// connection; only a WAL database gets a read pool.
+	// VACUUM INTO writes the copy in rollback-journal mode even from a WAL
+	// source, so a fresh copy reads through its write connection. The check
+	// keeps a read pool for a copy that is already WAL.
 	db, abs, err := openWritableFile(destination)
 	if err != nil {
 		_ = os.Remove(destination)
