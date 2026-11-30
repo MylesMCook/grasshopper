@@ -606,13 +606,14 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 }
 
 // reviewRoutes are the owner routes a review grant opens: reading every
-// memory and acting on one by ID and expected revision. Export, areas the
-// owner defines, sessions, pairings and devices stay owner-only.
+// memory and acting on one by ID and expected revision, including Keep on a
+// memory due for review. Export, areas the owner defines, sessions, pairings
+// and devices stay owner-only.
 var reviewRoutes = map[string]bool{
 	"/visualizer/api/context": true, "/visualizer/api/search": true, "/visualizer/api/record": true,
 	"/visualizer/api/startup": true, "/visualizer/api/areas": true, "/visualizer/api/update": true,
 	"/visualizer/api/archive": true, "/visualizer/api/move": true, "/visualizer/api/create": true,
-	"/visualizer/api/areas/memory": true,
+	"/visualizer/api/areas/memory": true, "/visualizer/api/review": true,
 }
 
 // agentReadError keeps missing and out-of-scope records indistinguishable while

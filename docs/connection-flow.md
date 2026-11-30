@@ -155,8 +155,8 @@ does not change.
 
 Send the paired device token as `Authorization: Bearer <token>`. Send no
 `Origin` header, or exactly the server's own origin; any other `Origin` gets
-403. The Host must be loopback or the configured `--allowed-proxy-host`, as
-for MCP. Without the grant every route below returns 401 `authentication
+403. The Host must be loopback or one of the hosts in `--allowed-proxy-host`,
+as for MCP. Without the grant every route below returns 401 `authentication
 required`, the same as an unpaired token.
 
 The grant opens only these routes. All take and return JSON, use `POST`, and
@@ -174,6 +174,7 @@ send `Cache-Control: no-store`. Errors are plain text with the status shown.
 | `/visualizer/api/move` | Change where a memory applies |
 | `/visualizer/api/create` | Add a kept memory |
 | `/visualizer/api/areas/memory` | Set a memory's area |
+| `/visualizer/api/review` | Keep a memory that came due for review |
 
 `/visualizer/api/export`, `/visualizer/api/areas/create`,
 `/visualizer/api/areas/project`, `/visualizer/api/session`,
@@ -193,8 +194,8 @@ returns `{"role":"owner","device":"","version":"<version>"}` with no `review` fi
 Every write through the grant is the owner's action. Edits, restores, moves
 and new memories are saved with provenance
 `{"harness":"owner-review","device":"pub","source":"Owner action in pub"}`,
-and the memory view shows them as "you, in pub". Keep and archive leave the
-memory's author as it was. The audit log records each write with the
+and the memory view shows them as "you, in pub". Keep, Keep on a memory due
+for review, and archive leave the memory's author as it was. The audit log records each write with the
 device ID. Write with a fresh `request_id` per change; retrying the same
 change with the same ID and body replays it without a second write.
 
@@ -203,7 +204,7 @@ change with the same ID and body replays it without a second write.
 A scope is `{"project":"id:<id>"|"git:<host/path>"|null,"device":string|null,
 "platform":"macos"|"windows"|"linux"|null}`. A list or search filter adds
 `"all_projects":true` (every project plus global memories), `"view"` (`""`
-active, `"review"` not kept yet, `"archived"`) and `"purpose"` (`""`,
+active, `"review"` what waits on the owner, `"archived"`) and `"purpose"` (`""`,
 `preference`, `decision`, `lesson`, `handoff` or `observation`). Without
 `all_projects`, a null project means global memories only. A device or
 platform left out matches every device or OS: `{"project":"id:x"}` lists
@@ -216,12 +217,19 @@ A record is:
 {"id":12,"revision":3,"scope":{"project":"id:x","device":"mac-mini"},
  "content":"<text>","title":"<title>","tags":"","memory_type":"knowledge",
  "purpose":"decision","confirmed":false,
- "provenance":{"harness":"codex-desktop","device":"mac-mini","source":"<source>"},
+ "provenance":{"harness":"codex-desktop","device":"mac-mini","source":"<source>",
+   "outside_content":true},
  "key":null,"archived":false,"created_at":"<RFC 3339>","updated_at":"<RFC 3339>",
- "area":"Work","everywhere":false}
+ "area":"Work","everywhere":false,
+ "reviewed_at":"<RFC 3339>","review_due":true}
 ```
 
-`area` and `everywhere` appear only when set. List pages cut `content` to 240
+`area`, `everywhere`, `outside_content`, `reviewed_at` and `review_due` appear
+only when set. `outside_content` means the agent saved it after reading web
+pages or another MCP server's results, which could have steered it; show it
+before the owner keeps the memory. `reviewed_at` is a kept decision's or
+lesson's last review (its last save or the owner's last Keep on its review);
+`review_due` marks one nobody has reviewed in 180 days. List pages cut `content` to 240
 characters and add `"content_truncated":true`; read the record for the full
 text. Writes act on the memory's stored scope by ID, never on a scope the
 client sends.
@@ -246,7 +254,15 @@ Response 200:
 ```
 
 `devices` and `projects` are the filter choices; `review_count` and
-`archived_count` count the filter's scopes. The response carries an `ETag`;
+`archived_count` count the filter's scopes.
+
+The `"review"` view lists what waits on the owner: memories not kept yet
+(never handoffs), then kept decisions and lessons due for review, each with
+`"review_due":true`. `review_count` counts both. Act on a new memory with
+`update` (`confirm` to keep, or an edit) or `archive` to discard. Act on a
+due one with `review` to keep it as it is, `update` to edit it (a new version
+counts as a review) or `archive` to discard it. Preferences and handoffs
+never come due. The response carries an `ETag`;
 send it back as `If-None-Match` to get 304 when nothing changed. Errors: 400
 `invalid scope` (bad JSON, unknown field, legacy or bad project),
 400 `invalid page limit`, 400 `invalid visualizer view`, 400 `invalid purpose`,
@@ -336,11 +352,21 @@ Errors: 400 `invalid area request`, `unknown_area: <detail>`,
 `invalid area: <reason>` or `invalid everywhere: <reason>`; 404 `memory not
 found` (missing or archived); 503 `areas unavailable`.
 
+### `/visualizer/api/review`
+
+Request: `{"id":12,"expected_revision":3,"request_id":"r7"}`, where the
+revision is the one the owner saw. It marks a kept decision or lesson
+reviewed now: no new revision, the author unchanged, and it leaves the review
+list. Repeating it is harmless. Response 200: `{"id":12,"revision":3,
+"deduplicated":false}`. Errors: 400 `invalid review request`, 400
+`not_reviewable: only kept decisions and lessons come due for review`, 404
+`memory not found`, 409 `revision_conflict` as below.
+
 ### Write errors and conflicts
 
-`update`, `archive`, `move` and `create` return 400 for a malformed request
-or invalid text, 404 `memory not found` or `revision not found`, and 503
-`memory not saved`. A stale `expected_revision`, a reused `request_id` with a
+`update`, `archive`, `move`, `create` and `review` return 400 for a malformed
+request or invalid text (such as a handoff over 600 characters), 404 `memory
+not found` or `revision not found`, and 503 `memory not saved`. A stale `expected_revision`, a reused `request_id` with a
 different body, a duplicate of another memory or an archived memory returns
 409 with the memory as it now stands, and nothing is written:
 

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +125,7 @@ func reviewRequests(t *testing.T, store *memory.Writer) []ownerRoute {
 	confirm := agentSave(t, store, "review-routes-confirm", "Keep me", "A suggestion to keep.", "decision", false)
 	archive := agentSave(t, store, "review-routes-archive", "Archive me", "A suggestion to discard.", "decision", false)
 	move := agentSave(t, store, "review-routes-move", "Move me", "A rule for every project.", "decision", true)
+	reviewed := agentSave(t, store, "review-routes-reviewed", "Still true", "A kept decision to review.", "decision", true)
 	id := func(r memory.Receipt) string { return jsonNumber(r.ID) }
 	rev := func(r memory.Receipt) string { return jsonNumber(r.Revision) }
 	return []ownerRoute{
@@ -136,6 +139,7 @@ func reviewRequests(t *testing.T, store *memory.Writer) []ownerRoute {
 		{http.MethodPost, "/visualizer/api/move", `{"id":` + id(move) + `,"expected_revision":` + rev(move) + `,"project":null,"request_id":"review-move"}`},
 		{http.MethodPost, "/visualizer/api/create", `{"project":"id:review","title":"","content":"Written through review.","request_id":"review-create"}`},
 		{http.MethodPost, "/visualizer/api/areas/memory", `{"id":` + id(confirm) + `,"area":"Work"}`},
+		{http.MethodPost, "/visualizer/api/review", `{"id":` + id(reviewed) + `,"expected_revision":` + rev(reviewed) + `,"request_id":"review-keep"}`},
 	}
 }
 
@@ -361,5 +365,78 @@ func TestReviewClientSeesAndActsOnDeviceAndPlatformProjectMemories(t *testing.T)
 	}
 	if archived == nil || !archived.Archived || *archived.Scope.Platform != platform {
 		t.Fatalf("archived platform memory: %+v", archived)
+	}
+}
+
+// A kept decision that came due shows in a review client's review list, and
+// Keep there marks it reviewed as the owner, naming the device in the audit log.
+func TestReviewClientKeepsADecisionThatCameDue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review-due.db")
+	if err := memory.CreateEmpty(path); err != nil {
+		t.Fatal(err)
+	}
+	store, err := memory.OpenWritableExisting(path, "test-model", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	var logs bytes.Buffer
+	handler, err := NewHandler(Backend{Store: store, Visualizer: true, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}, testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	paired := pairDevice(t, store, "pub", reviewToken)
+	setReview(t, server, paired.ID, true)
+	due := agentSave(t, store, "due-for-pub", "Old decision", "Backups run nightly.", "decision", true)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE chunks SET updated_at=? WHERE id=?", time.Now().UTC().AddDate(-1, 0, 0).Format(time.RFC3339Nano), due.ID); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	list := func() (bool, int) {
+		status, data := deviceCall(t, server, reviewToken, http.MethodPost, "/visualizer/api/context", `{"all_projects":true,"view":"review"}`, "")
+		var page struct {
+			memory.Page
+			Review int `json:"review_count"`
+		}
+		if status != 200 || json.Unmarshal(data, &page) != nil {
+			t.Fatalf("review list: %d %s", status, data)
+		}
+		for _, record := range page.Records {
+			if record.ID == due.ID {
+				return record.ReviewDue, page.Review
+			}
+		}
+		return false, page.Review
+	}
+	if listedDue, count := list(); !listedDue || count != 1 {
+		t.Fatalf("a due decision is not on the review client's list as due: %v %d", listedDue, count)
+	}
+	body := `{"id":` + jsonNumber(due.ID) + `,"expected_revision":` + jsonNumber(due.Revision) + `,"request_id":"pub-review-1"}`
+	if status, data := deviceCall(t, server, reviewToken, http.MethodPost, "/visualizer/api/review", body, ""); status != 200 {
+		t.Fatalf("keep a due decision: %d %s", status, data)
+	}
+	if listedDue, count := list(); listedDue || count != 0 {
+		t.Fatalf("a kept decision is still due: %v %d", listedDue, count)
+	}
+	kept, _ := store.RecordByID(context.Background(), due.ID, nil)
+	if kept == nil || kept.Revision != due.Revision || kept.Provenance.Harness != "codex-desktop" {
+		t.Fatalf("Keep on review must add no revision and keep the author: %+v", kept)
+	}
+	named := false
+	for _, entry := range auditEntries(t, &logs) {
+		named = named || (entry["msg"] == "owner_write" && entry["action"] == "review" && entry["device"] == "pub")
+	}
+	if !named {
+		t.Fatalf("audit log does not name the device for review: %s", logs.String())
+	}
+	setReview(t, server, paired.ID, false)
+	if status, _ := deviceCall(t, server, reviewToken, http.MethodPost, "/visualizer/api/review", body, ""); status != http.StatusUnauthorized {
+		t.Fatalf("review after the grant was removed: %d, want 401", status)
 	}
 }

@@ -36,7 +36,7 @@ func newAuditLog(logger *slog.Logger) *auditLog {
 func auditRoute(r *http.Request) string {
 	switch r.URL.Path {
 	case "/mcp", "/healthz", "/connection", "/pair/start", "/pair/poll", "/visualizer/api/session", "/visualizer/api/session/revoke-all", "/visualizer/api/context", "/visualizer/api/search", "/visualizer/api/record", "/visualizer/api/update", "/visualizer/api/archive", "/visualizer/api/move", "/visualizer/api/startup", "/visualizer/api/export", "/visualizer/api/pairings", "/visualizer/api/devices",
-		"/visualizer/api/create", "/visualizer/api/areas", "/visualizer/api/areas/create", "/visualizer/api/areas/project", "/visualizer/api/areas/memory":
+		"/visualizer/api/create", "/visualizer/api/areas", "/visualizer/api/areas/create", "/visualizer/api/areas/project", "/visualizer/api/areas/memory", "/visualizer/api/review":
 		return r.URL.Path
 	}
 	return "other"
