@@ -74,19 +74,90 @@ func TestValidTokenAnswersWhileDatabaseBusyAndChangesAreImmediate(t *testing.T) 
 	}
 }
 
-// A lookup that read the token before a revoke committed must not put it back
-// into the cache afterwards.
-func TestRevokeWinsOverALookupInProgress(t *testing.T) {
-	cache := &tokenCache{}
-	hash := sha256.Sum256([]byte("synthetic-race-token-0123456789-abcdef"))
-	started := cache.generation() // the lookup begins and reads an active row
-	cache.clear()                 // the revoke commits and clears
-	cache.put(hash, cachedToken{device: "test-laptop"}, started)
-	if entry, ok := cache.get(hash); ok {
-		t.Fatalf("a lookup from before the revoke restored the token for %q", entry.device)
+// A lookup that read a token before a revoke or a review change committed
+// answers from what it read, but must not remember that answer: the device's
+// next request sees the change. Each change runs between a real lookup's
+// query and its caching.
+func TestChangesDuringALookupAreNotCached(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "memory.db")
+	if err := CreateEmpty(path); err != nil {
+		t.Fatal(err)
 	}
-	cache.put(hash, cachedToken{device: "test-laptop"}, cache.generation())
-	if entry, ok := cache.get(hash); !ok || entry.device != "test-laptop" {
-		t.Fatalf("a lookup after the revoke was not remembered: %+v %v", entry, ok)
+	w, err := OpenWritableExisting(path, "test-model", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.EnsureClientTokenSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tokenLookupDone = nil })
+	during := func(change func()) {
+		tokenLookupDone = func() {
+			tokenLookupDone = nil
+			change()
+		}
+	}
+	add := func(token string) int64 {
+		issued, err := w.AddClientToken(ctx, "test-laptop", sha256.Sum256([]byte(token)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return issued.ID
+	}
+	revoke := func(id int64) func() {
+		return func() {
+			if changed, err := w.RevokeClientToken(ctx, id); err != nil || !changed {
+				t.Fatalf("revoke: %v %v", changed, err)
+			}
+		}
+	}
+	setReview := func(id int64, on bool) func() {
+		return func() {
+			if changed, err := w.SetClientTokenReview(ctx, id, on); err != nil || !changed {
+				t.Fatalf("review %v: %v %v", on, changed, err)
+			}
+		}
+	}
+
+	deviceToken := "synthetic-device-race-token-0123456789"
+	id := add(deviceToken)
+	during(revoke(id))
+	if device, err := w.ClientTokenDevice(ctx, deviceToken); err != nil || device != "test-laptop" {
+		t.Fatalf("lookup in progress: %q %v", device, err)
+	}
+	if tokenLookupDone != nil {
+		t.Fatal("the revoke did not run during the lookup")
+	}
+	if device, err := w.ClientTokenDevice(ctx, deviceToken); err != nil || device != "" {
+		t.Fatalf("a revoke during ClientTokenDevice was cached: %q %v", device, err)
+	}
+
+	reviewToken := "synthetic-review-race-token-0123456789"
+	id = add(reviewToken)
+	setReview(id, true)()
+	during(setReview(id, false))
+	if _, granted, err := w.ClientTokenReview(ctx, reviewToken); err != nil || !granted {
+		t.Fatalf("lookup in progress: %v %v", granted, err)
+	}
+	if tokenLookupDone != nil {
+		t.Fatal("the review change did not run during the lookup")
+	}
+	if device, granted, err := w.ClientTokenReview(ctx, reviewToken); err != nil || device != "test-laptop" || granted {
+		t.Fatalf("removing review during ClientTokenReview was cached: %q %v %v", device, granted, err)
+	}
+	revokedReviewer := "synthetic-revoked-reviewer-token-0123456789"
+	id = add(revokedReviewer)
+	setReview(id, true)()
+	during(revoke(id))
+	if device, granted, err := w.ClientTokenReview(ctx, revokedReviewer); err != nil || device != "test-laptop" || !granted {
+		t.Fatalf("lookup in progress: %q %v %v", device, granted, err)
+	}
+	if tokenLookupDone != nil {
+		t.Fatal("the revoke did not run during the lookup")
+	}
+	if device, granted, err := w.ClientTokenReview(ctx, revokedReviewer); err != nil || device != "" || granted {
+		t.Fatalf("a revoke during ClientTokenReview was cached: %q %v %v", device, granted, err)
 	}
 }

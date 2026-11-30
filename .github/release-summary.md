@@ -3,9 +3,12 @@ Grasshopper 2.16.1
 One agent or app sending many requests at once no longer keeps the server
 from answering your other agents.
 
-- Each connection can have up to four requests running at once. Extra ones
-  wait briefly, then are asked to retry a second later. Agents that send one
-  request at a time are unaffected.
+- Each connection can have up to eight requests running at once. Every agent
+  on a machine shares that machine's connection, so the limit covers all of
+  them together. Extra requests wait up to ten seconds for a turn, then are
+  asked to retry a second later.
+- When the server asks it to retry, the client waits and sends the request
+  once more, then reports "busy, retry shortly" instead of "unavailable".
 - Connecting and the connection check no longer wait behind a busy server.
   Disconnecting an app or turning off its review still applies to its next
-  request.
+  request. Signing in to the memory view is never held back.

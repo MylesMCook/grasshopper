@@ -46,11 +46,17 @@ func Bridge(ctx context.Context, configPath string, stdin io.Reader, stdout io.W
 			}
 			continue
 		}
-		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		// Room for one attempt that waits its turn on a busy server, the
+		// Retry-After wait, and the resend.
+		requestCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 		response, acknowledged, err := remote.Request(requestCtx, body)
 		cancel()
 		if err != nil && id != nil {
-			response, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": unavailable}})
+			message := unavailable
+			if errors.Is(err, ErrBackendBusy) {
+				message = busy
+			}
+			response, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": message}})
 			acknowledged = true
 		}
 		if acknowledged {

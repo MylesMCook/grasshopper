@@ -104,6 +104,9 @@ func (r *Reader) ClientTokenDevice(ctx context.Context, token string) (string, e
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
+	if tokenLookupDone != nil {
+		tokenLookupDone()
+	}
 	if err == nil {
 		r.tokens.put(hash, cachedToken{device: device}, generation)
 	}
@@ -125,6 +128,9 @@ func (r *Reader) ClientTokenReview(ctx context.Context, token string) (string, b
 		LEFT JOIN client_token_review g ON g.token_id=t.id WHERE t.token_hash=? AND t.revoked_at IS NULL`, hash[:]).Scan(&device, &review)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
+	}
+	if tokenLookupDone != nil {
+		tokenLookupDone()
 	}
 	if err == nil {
 		r.tokens.put(hash, cachedToken{device: device, review: review, reviewKnown: true}, generation)
