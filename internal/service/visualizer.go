@@ -289,6 +289,30 @@ func omittedTitles(ctx context.Context, store *memory.Writer, page memory.Page) 
 // The owner's actions are attributed to the memory view, not to an agent.
 var ownerProvenance = memory.Provenance{Harness: "memory-view", Device: "owner browser", Source: "Owner action in the memory view"}
 
+// reviewHarness marks the owner's writes made through a review grant.
+const reviewHarness = "owner-review"
+
+// reviewerKey marks a request authorized by a review grant. Its value is the
+// granted credential's device ID.
+type reviewerKey struct{}
+
+// reviewer returns the device of a review client, or "" for the owner's own
+// browser session or master bearer.
+func reviewer(r *http.Request) string {
+	device, _ := r.Context().Value(reviewerKey{}).(string)
+	return device
+}
+
+// actorProvenance attributes an owner write. Writes through a review grant
+// are the owner's, made in that device's app, so the view counts them as the
+// owner's and names the device.
+func actorProvenance(r *http.Request) memory.Provenance {
+	if device := reviewer(r); device != "" {
+		return memory.Provenance{Harness: reviewHarness, Device: device, Source: "Owner action in " + device}
+	}
+	return ownerProvenance
+}
+
 type ownerSave func(context.Context, memory.WriteInput) (memory.Receipt, bool, error)
 
 // visualizerUpdate saves the owner's text as a new revision and confirms it.
@@ -345,7 +369,7 @@ func visualizerUpdate(store *memory.Writer, save ownerSave, audit *auditLog) htt
 			// snapshot keeps an identical retry stable after restoration changes
 			// the current title, tags, type or purpose. The writer restores them.
 			receipt, _, err := save(r.Context(), memory.WriteInput{
-				Scope: current.Scope, Purpose: prior.Purpose, Confirmed: true, Provenance: ownerProvenance,
+				Scope: current.Scope, Purpose: prior.Purpose, Confirmed: true, Provenance: actorProvenance(r),
 				RequestID: input.RequestID, Key: current.Key, ID: &input.ID,
 				ExpectedRevision: &input.ExpectedRevision, RestoreRevision: input.RestoreRevision,
 			})
@@ -355,7 +379,7 @@ func visualizerUpdate(store *memory.Writer, save ownerSave, audit *auditLog) htt
 			ownerWriteResult(w, r, store, input.ID, receipt, err)
 			return
 		}
-		provenance := ownerProvenance
+		provenance := actorProvenance(r)
 		if input.Action != "" && input.Action != "edit" && input.Action != "confirm" {
 			http.Error(w, "invalid update action", http.StatusBadRequest)
 			return
@@ -415,7 +439,7 @@ func visualizerCreate(store *memory.Writer, save ownerSave, audit *auditLog) htt
 		// An empty title means derive it, as in an edit.
 		receipt, _, err := save(r.Context(), memory.WriteInput{
 			Scope: scope, Content: input.Content, Title: &input.Title,
-			Purpose: "preference", Confirmed: true, Provenance: ownerProvenance, RequestID: input.RequestID,
+			Purpose: "preference", Confirmed: true, Provenance: actorProvenance(r), RequestID: input.RequestID,
 		})
 		if err == nil {
 			audit.event("owner_write", r, auditFields{action: "create", id: receipt.ID, revision: receipt.Revision, requestID: input.RequestID})
@@ -461,7 +485,7 @@ func visualizerMove(store *memory.Writer, move func(context.Context, memory.Move
 			http.Error(w, "invalid move request", http.StatusBadRequest)
 			return
 		}
-		receipt, err := move(r.Context(), memory.MoveInput{ID: input.ID, ExpectedRevision: input.ExpectedRevision, Project: input.Project, Device: device, Platform: platform, RequestID: input.RequestID, Provenance: ownerProvenance}, source.Content)
+		receipt, err := move(r.Context(), memory.MoveInput{ID: input.ID, ExpectedRevision: input.ExpectedRevision, Project: input.Project, Device: device, Platform: platform, RequestID: input.RequestID, Provenance: actorProvenance(r)}, source.Content)
 		switch {
 		case err == nil:
 			audit.event("owner_write", r, auditFields{action: "move", id: receipt.ID, revision: receipt.Revision, requestID: input.RequestID})
@@ -518,13 +542,13 @@ func visualizerArchive(store *memory.Writer, audit *auditLog) http.HandlerFunc {
 		// Archiving changes only whether a memory loads, so it keeps its author
 		// (the audit log records the owner). The requested revision, not the
 		// mutable current one, keeps an identical retry's fingerprint stable.
-		provenance := ownerProvenance
+		provenance := actorProvenance(r)
 		if prior, err := store.RecordByID(r.Context(), input.ID, &input.ExpectedRevision); err == nil && prior != nil {
 			provenance = prior.Provenance
 			// A handoff replacement or a move records who did it, not who wrote the
 			// memory, so take the author from the revision before that archive.
 			if strings.HasPrefix(provenance.Source, "Replaced by handoff") || strings.HasPrefix(provenance.Source, "Moved to memory") {
-				provenance = ownerProvenance
+				provenance = actorProvenance(r)
 				before := prior.Revision - 1
 				if before >= 1 {
 					if earlier, err := store.RecordByID(r.Context(), input.ID, &before); err == nil && earlier != nil {

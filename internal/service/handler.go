@@ -305,6 +305,21 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		}
 		return err == nil && valid
 	}
+	// reviewDevice returns the device of a bearer the owner granted review, on
+	// a route the grant opens, or "". The grant is read on every request, so
+	// removing it or revoking the device takes effect on the next one.
+	reviewDevice := func(r *http.Request) string {
+		provided, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !reviewRoutes[r.URL.Path] || !ok || len(provided) < 32 || len(provided) > 256 {
+			return ""
+		}
+		device, review, err := backend.Store.ClientTokenReview(r.Context(), provided)
+		if err != nil || !review {
+			return ""
+		}
+		seen.touch(r.Context(), backend.Store, provided)
+		return device
+	}
 	var pairings *pairingManager
 	if backend.Visualizer {
 		pairings = newPairingManager(backend.Store)
@@ -362,11 +377,17 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "store", Title: "Save or correct memory", Description: "Use this when saving an explicit preference, accepted decision, verified lesson, or concise handoff with provenance and a request ID. The scope is where the memory applies: {} is not tied to a project, project limits it to one project, and device or platform are only for facts about one machine or OS. Give the memory the area it serves; a {} memory with an area loads only in projects that draw on that area, unless the owner marks it everywhere. A handoff applies to its whole project and holds at most 600 characters.", Annotations: write, InputSchema: writeSchema()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in memory.WriteInput) (*mcp.CallToolResult, storeOutput, error) {
+			if err := agentHarness(in.Provenance); err != nil {
+				return nil, storeOutput{}, err
+			}
 			receipt, embedded, err := saveMemory(ctx, in)
 			return nil, storeOutput{receipt, receipt.ID, receipt.Revision, receipt.Deduplicated, embedded}, agentReadError(err)
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "archive", Title: "Archive or restore memory", Description: "Use this when reversibly hiding or restoring a scoped record with an expected revision and request ID.", Annotations: write, InputSchema: objectSchema(map[string]any{"scope": scopeSchema(), "id": map[string]any{"type": "integer"}, "expected_revision": map[string]any{"type": "integer"}, "archived": map[string]any{"type": "boolean"}, "request_id": map[string]any{"type": "string"}, "provenance": provenanceSchema()}, "scope", "id", "expected_revision", "archived", "request_id", "provenance")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in memory.ArchiveInput) (*mcp.CallToolResult, memory.Receipt, error) {
+			if err := agentHarness(in.Provenance); err != nil {
+				return nil, memory.Receipt{}, err
+			}
 			receipt, err := backend.Store.Archive(ctx, in)
 			return nil, receipt, agentReadError(err)
 		})
@@ -451,7 +472,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		// It neither grants owner controls nor changes the five-tool MCP surface.
 		if r.URL.Path == "/connection" {
 			w.Header().Set("Cache-Control", "no-store")
-			role, device := "owner", ""
+			role, device, review := "owner", "", false
 			if !masterBearerValid(r) {
 				provided, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 				if !ok || len(provided) < 32 || len(provided) > 256 {
@@ -461,7 +482,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 				ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 				defer cancel()
 				var err error
-				device, err = backend.Store.ClientTokenDevice(ctx, provided)
+				device, review, err = backend.Store.ClientTokenReview(ctx, provided)
 				if err != nil {
 					http.Error(w, "connection unavailable", 503)
 					return
@@ -478,7 +499,12 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"role": role, "device": device, "version": version})
+			body := map[string]any{"role": role, "device": device, "version": version}
+			if role == "device" {
+				// A review client polls this until the owner grants review.
+				body["review"] = review
+			}
+			_ = json.NewEncoder(w).Encode(body)
 			return
 		}
 		if backend.Visualizer && visualizerAsset(w, r, backend.VisualizerStyleHashes) {
@@ -524,19 +550,29 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			return
 		}
 		if ownerRead, ok := ownerReads[r.URL.Path]; ok {
-			// Owner inspection accepts only the master bearer or owner session.
-			// Require the exact Origin for both; paired agents retain the MCP API.
+			// Owner inspection accepts the master bearer or owner session with the
+			// exact Origin. A device bearer the owner granted review reaches only
+			// reviewRoutes, with no Origin or the exact one. Other paired agents
+			// retain only the MCP API.
 			w.Header().Set("Cache-Control", "no-store")
-			if !ownerValid(r) {
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			origin := r.Header.Get("Origin")
+			if ownerValid(r) {
+				if !originsMatch(origin, visualizerOrigin(r, backend.AllowedProxyHosts)) {
+					http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
+					return
+				}
+			} else if device := reviewDevice(r); device != "" {
+				if origin != "" && !originsMatch(origin, visualizerOrigin(r, backend.AllowedProxyHosts)) {
+					http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
+					return
+				}
+				ctx = context.WithValue(ctx, reviewerKey{}, device)
+			} else {
 				http.Error(w, "authentication required", http.StatusUnauthorized)
 				return
 			}
-			if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHosts)) {
-				http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			defer cancel()
 			ownerRead(w, r.WithContext(ctx))
 			return
 		}
@@ -548,6 +584,8 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			// paired device bearers use MCP context instead.
 			authorized = masterBearerValid(r)
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
 		if !authorized && backend.Visualizer && r.URL.Path == "/visualizer/api/context" {
 			if cookie, err := r.Cookie(visualizerCookieName); err == nil && sessions.valid(r, cookie.Value, tokenHash[:]) {
 				if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHosts)) {
@@ -555,17 +593,45 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 					return
 				}
 				authorized = true
+			} else if device := reviewDevice(r); device != "" {
+				if origin := r.Header.Get("Origin"); origin != "" && !originsMatch(origin, visualizerOrigin(r, backend.AllowedProxyHosts)) {
+					http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
+					return
+				}
+				ctx = context.WithValue(ctx, reviewerKey{}, device)
+				authorized = true
 			}
 		}
 		if !authorized {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-		defer cancel()
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 	return audit.wrap(handler), nil
+}
+
+// reviewRoutes are the owner routes a review grant opens: reading every
+// memory, adding one, setting a memory's area, and editing, archiving, moving
+// or keeping one (including Keep on a memory due for review) at an expected
+// revision. Export, areas the owner defines, sessions, pairings and devices
+// stay owner-only.
+var reviewRoutes = map[string]bool{
+	"/visualizer/api/context": true, "/visualizer/api/search": true, "/visualizer/api/record": true,
+	"/visualizer/api/startup": true, "/visualizer/api/areas": true, "/visualizer/api/update": true,
+	"/visualizer/api/archive": true, "/visualizer/api/move": true, "/visualizer/api/create": true,
+	"/visualizer/api/areas/memory": true, "/visualizer/api/review": true,
+}
+
+// agentHarness refuses the harness names the memory view counts as the
+// owner's. Only the server sets them, on the owner's own actions, so an agent
+// cannot make its save or archive look like the owner's.
+func agentHarness(provenance memory.Provenance) error {
+	switch strings.ToLower(strings.TrimSpace(provenance.Harness)) {
+	case ownerProvenance.Harness, reviewHarness:
+		return errors.New("invalid harness: " + ownerProvenance.Harness + " and " + reviewHarness + " are reserved for the owner's own actions; name your agent harness")
+	}
+	return nil
 }
 
 // agentReadError keeps missing and out-of-scope records indistinguishable while

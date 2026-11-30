@@ -22,6 +22,9 @@ type ClientToken struct {
 	LastSeenAt *string `json:"last_seen_at"`
 	// Label is the owner's display name for the device. Nil shows the ID.
 	Label *string `json:"label"`
+	// Review reports the owner's review grant: this active credential may use
+	// the owner's memory-view API. Re-pairing starts without it.
+	Review bool `json:"review"`
 }
 
 // EnsureClientTokenSchema adds the token table in a transaction without
@@ -53,6 +56,12 @@ func (w *Writer) EnsureClientTokenSchema(ctx context.Context) error {
 	// never change the ID stored in tokens, scopes or provenance.
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS device_labels (
 		device TEXT PRIMARY KEY, label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 64))`); err != nil {
+		return err
+	}
+	// A review grant belongs to one credential, not a device name: revoking it
+	// ends the grant, and pairing again under the same name starts without one.
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS client_token_review (
+		token_id INTEGER PRIMARY KEY REFERENCES client_tokens(id), granted_at TEXT NOT NULL)`); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -94,10 +103,52 @@ func (r *Reader) ClientTokenDevice(ctx context.Context, token string) (string, e
 	return device, err
 }
 
+// ClientTokenReview returns the device for an active credential and whether
+// the owner granted it review. An empty device means no active token matched.
+func (r *Reader) ClientTokenReview(ctx context.Context, token string) (string, bool, error) {
+	hash := sha256.Sum256([]byte(token))
+	var device string
+	var review bool
+	err := r.db.QueryRowContext(ctx, `SELECT t.device, g.token_id IS NOT NULL FROM client_tokens t
+		LEFT JOIN client_token_review g ON g.token_id=t.id WHERE t.token_hash=? AND t.revoked_at IS NULL`, hash[:]).Scan(&device, &review)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return device, review, err
+}
+
+// SetClientTokenReview grants or removes review for an active credential. It
+// reports false for an unknown or revoked ID. Repeating either is a no-op.
+func (w *Writer) SetClientTokenReview(ctx context.Context, id int64, review bool) (bool, error) {
+	if id <= 0 {
+		return false, errors.New("invalid client token ID")
+	}
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM client_tokens WHERE id=? AND revoked_at IS NULL)`, id).Scan(&active); err != nil || !active {
+		return false, err
+	}
+	if review {
+		_, err = tx.ExecContext(ctx, `INSERT INTO client_token_review(token_id,granted_at) VALUES(?,?) ON CONFLICT(token_id) DO NOTHING`, id, time.Now().UTC().Format(time.RFC3339Nano))
+	} else {
+		_, err = tx.ExecContext(ctx, `DELETE FROM client_token_review WHERE token_id=?`, id)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // ListClientTokens returns token metadata without hashes or raw tokens.
 func (r *Reader) ListClientTokens(ctx context.Context) ([]ClientToken, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT t.id,t.device,t.created_at,t.revoked_at,a.last_seen_at,l.label FROM client_tokens t
+	rows, err := r.db.QueryContext(ctx, `SELECT t.id,t.device,t.created_at,t.revoked_at,a.last_seen_at,l.label,
+		g.token_id IS NOT NULL AND t.revoked_at IS NULL FROM client_tokens t
 		LEFT JOIN client_token_activity a ON a.token_id=t.id LEFT JOIN device_labels l ON l.device=t.device
+		LEFT JOIN client_token_review g ON g.token_id=t.id
 		ORDER BY t.revoked_at IS NOT NULL, t.id DESC`)
 	if err != nil {
 		return nil, err
@@ -107,7 +158,7 @@ func (r *Reader) ListClientTokens(ctx context.Context) ([]ClientToken, error) {
 	for rows.Next() {
 		var item ClientToken
 		var revoked, seen, label sql.NullString
-		if err := rows.Scan(&item.ID, &item.Device, &item.CreatedAt, &revoked, &seen, &label); err != nil {
+		if err := rows.Scan(&item.ID, &item.Device, &item.CreatedAt, &revoked, &seen, &label, &item.Review); err != nil {
 			return nil, err
 		}
 		if revoked.Valid {
@@ -124,18 +175,31 @@ func (r *Reader) ListClientTokens(ctx context.Context) ([]ClientToken, error) {
 	return result, rows.Err()
 }
 
-// RevokeClientToken marks an active token as revoked. It reports false for
-// an unknown or already revoked ID.
+// RevokeClientToken marks an active token as revoked and removes its review
+// grant. It reports false for an unknown or already revoked ID.
 func (w *Writer) RevokeClientToken(ctx context.Context, id int64) (bool, error) {
 	if id <= 0 {
 		return false, errors.New("invalid client token ID")
 	}
-	result, err := w.db.ExecContext(ctx, `UPDATE client_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	// The grant goes with the credential in one transaction, so a token row
+	// that ever reused this ID could not inherit it.
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE client_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
 	if err != nil {
 		return false, err
 	}
 	count, err := result.RowsAffected()
-	return count == 1, err
+	if err != nil || count != 1 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM client_token_review WHERE token_id=?`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // TouchClientToken records that an active device token authenticated now.
