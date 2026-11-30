@@ -69,7 +69,9 @@ func (r *Reader) AttachReviews(ctx context.Context, records []Record) error {
 			continue
 		}
 		var revision int64
-		err := r.db.QueryRowContext(ctx, "SELECT "+lastReviewSQL(table)+","+reviewDueSQL(table)+",revision FROM chunks WHERE id=? AND kind='memory'",
+		// An unreadable timestamp makes the due test NULL; it reads as not due,
+		// as it does in the list and count filters.
+		err := r.db.QueryRowContext(ctx, "SELECT "+lastReviewSQL(table)+",COALESCE("+reviewDueSQL(table)+",0),revision FROM chunks WHERE id=? AND kind='memory'",
 			reviewCutoff(), record.ID).Scan(&record.ReviewedAt, &record.ReviewDue, &revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue

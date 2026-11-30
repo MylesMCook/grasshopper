@@ -160,3 +160,34 @@ func (w *Writer) path(t *testing.T) string {
 	}
 	return file
 }
+
+// A kept decision whose updated_at cannot be read is never due: the owner's
+// list, count and opened record all treat it as not due instead of failing.
+func TestUnreadableTimestampIsNotDueForReview(t *testing.T) {
+	w := facetWriter(t)
+	ctx := context.Background()
+	if err := w.EnsureReviewSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	house := "id:house"
+	scope := Scope{Project: &house}
+	saved, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Legacy decision.", Purpose: "decision", Confirmed: true,
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "legacy"}, RequestID: "unreadable"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.ExecContext(ctx, "UPDATE chunks SET updated_at='not a date' WHERE id=?", saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	records := []Record{*mustGet(t, w.Reader, ctx, scope, saved.ID, nil)}
+	if err := w.AttachReviews(ctx, records); err != nil || records[0].ReviewDue {
+		t.Fatalf("an unreadable timestamp must read as not due: %+v %v", records[0], err)
+	}
+	review := BrowseScope{AllProjects: true, View: ViewReview}
+	if refs, _, _, err := w.BrowseReferences(ctx, review, 100); err != nil || len(refs) != 0 {
+		t.Fatalf("the review list must leave it out: %+v %v", refs, err)
+	}
+	if count, _, err := w.BrowseCounts(ctx, review); err != nil || count != 0 {
+		t.Fatalf("the review count must leave it out: %d %v", count, err)
+	}
+}
