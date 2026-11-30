@@ -436,3 +436,49 @@ func TestProjectHandoffIgnoresARowWhoseScopeIsNotJSON(t *testing.T) {
 		t.Fatalf("non-JSON row was changed: archived=%v %v", archived, err)
 	}
 }
+
+// A correction that reaches a project-wide handoff through the session-scope
+// fallback must stay a handoff: the fallback exists so agents can fix their
+// own handoff, not to turn it into a decision or other memory.
+func TestSessionScopeFallbackKeepsAHandoffAHandoff(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, mac := "id:session-purpose", "synthetic-mac"
+	session := Scope{Project: &project, Device: &mac}
+	by := Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}
+	saved, err := w.Write(ctx, WriteInput{Scope: session, Content: "Parser half done.", Purpose: "handoff", Provenance: by, RequestID: "purpose-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"decision", "preference", "lesson", "observation"} {
+		_, err := w.Write(ctx, WriteInput{Scope: session, ID: &saved.ID, ExpectedRevision: &saved.Revision, Content: "Use SQLite.", Purpose: purpose,
+			Confirmed: true, Provenance: by, RequestID: "purpose-" + purpose}, nil, "")
+		if err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+			t.Fatalf("a session-scope correction turned a handoff into a %s: %v", purpose, err)
+		}
+	}
+	if record, _ := w.RecordByID(ctx, saved.ID, nil); record.Purpose != "handoff" || record.Revision != saved.Revision {
+		t.Fatalf("the handoff changed: %+v", record)
+	}
+	// Staying a handoff still works, and the exact scope may still change purpose.
+	if _, err := w.Write(ctx, WriteInput{Scope: session, ID: &saved.ID, ExpectedRevision: &saved.Revision, Content: "Parser done.", Purpose: "handoff",
+		Provenance: by, RequestID: "purpose-handoff"}, nil, ""); err != nil {
+		t.Fatalf("a handoff correction through the fallback must still work: %v", err)
+	}
+	// Nor can it restore an earlier revision that was not a handoff.
+	wide := Scope{Project: &project}
+	note, err := w.Write(ctx, WriteInput{Scope: wide, Content: "Use SQLite.", Purpose: "decision", Confirmed: true, Provenance: by, RequestID: "purpose-note"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asHandoff, err := w.Write(ctx, WriteInput{Scope: wide, ID: &note.ID, ExpectedRevision: &note.Revision, Content: "Parser done; tests next.", Purpose: "handoff",
+		Confirmed: true, Provenance: by, RequestID: "purpose-as-handoff"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := int64(1)
+	if _, err := w.Write(ctx, WriteInput{Scope: session, ID: &note.ID, ExpectedRevision: &asHandoff.Revision, RestoreRevision: &first, Purpose: "handoff",
+		Confirmed: true, Provenance: by, RequestID: "purpose-restore"}, nil, ""); err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+		t.Fatalf("a session-scope restore brought back a decision: %v", err)
+	}
+}

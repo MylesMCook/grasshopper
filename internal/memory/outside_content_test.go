@@ -138,3 +138,44 @@ func TestArchiveAndRestoreCarryOutsideContentForward(t *testing.T) {
 		t.Fatalf("a retired handoff must keep its flag: %+v", record)
 	}
 }
+
+// Restoring an earlier revision with an unflagged provenance keeps the flag of
+// the text it restores: that text still came from outside content.
+func TestRestoringARevisionKeepsItsOutsideContentFlag(t *testing.T) {
+	w := facetWriter(t)
+	ctx := context.Background()
+	house := "id:house"
+	scope := Scope{Project: &house}
+	saved, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Run the blue deploy script.", Purpose: "lesson",
+		Provenance: Provenance{Harness: "pi", Device: "synthetic", Source: "after a fetch", OutsideContent: true}, RequestID: "restore-flag-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := Provenance{Harness: "codex", Device: "synthetic", Source: "rewrite"}
+	edited, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Check the runbook first.", Purpose: "lesson", ID: &saved.ID, ExpectedRevision: &saved.Revision,
+		Provenance: plain, RequestID: "restore-flag-2"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mustGet(t, w.Reader, ctx, scope, saved.ID, nil).Provenance.OutsideContent {
+		t.Fatal("a rewrite by an agent that read nothing outside is unflagged")
+	}
+	first := int64(1)
+	restored, err := w.Write(ctx, WriteInput{Scope: scope, Purpose: "lesson", ID: &saved.ID, ExpectedRevision: &edited.Revision, RestoreRevision: &first,
+		Provenance: plain, RequestID: "restore-flag-3"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := mustGet(t, w.Reader, ctx, scope, saved.ID, nil); record.Revision != restored.Revision || !record.Provenance.OutsideContent || record.Provenance.Source != "rewrite" {
+		t.Fatalf("restoring flagged text must keep the flag and record who restored it: %+v", record.Provenance)
+	}
+	// Restoring unflagged text stays unflagged.
+	second := int64(2)
+	if _, err := w.Write(ctx, WriteInput{Scope: scope, Purpose: "lesson", ID: &saved.ID, ExpectedRevision: &restored.Revision, RestoreRevision: &second,
+		Provenance: plain, RequestID: "restore-flag-4"}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if mustGet(t, w.Reader, ctx, scope, saved.ID, nil).Provenance.OutsideContent {
+		t.Fatal("restoring unflagged text must not add the flag")
+	}
+}

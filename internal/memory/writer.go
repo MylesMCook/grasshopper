@@ -400,6 +400,10 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 		}
 	}
 	var current *Record
+	// viaSessionScope marks a correction that reached a project-wide handoff
+	// through the session scope that saved it. That route exists only to fix the
+	// handoff, so the result must stay a handoff.
+	viaSessionScope := false
 	if id != nil {
 		current, err = getInTx(ctx, tx, input.Scope, *id, nil)
 		if err != nil {
@@ -410,6 +414,7 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 				return receipt, err
 			}
 			if current != nil {
+				viaSessionScope = true
 				input.Scope = current.Scope
 				if scopeKey, err = current.Scope.Key(); err != nil {
 					return receipt, err
@@ -506,6 +511,10 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 	if restored != nil {
 		purpose = restored.Purpose
 	}
+	if viaSessionScope && purpose != "handoff" {
+		// Outside its handoff, the record stays out of reach of the session scope.
+		return receipt, errors.New("memory_not_found")
+	}
 	contentHash, err := digest([]string{content, title, tags})
 	if err != nil {
 		return receipt, err
@@ -528,7 +537,13 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 		return receipt, err
 	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.999999-07:00")
-	provenanceJSON, err := canonicalJSON(input.Provenance)
+	// Restored text keeps the outside_content flag of the revision it came
+	// from, whoever restores it; the restorer is still recorded.
+	provenance := input.Provenance
+	if restored != nil {
+		provenance.OutsideContent = provenance.OutsideContent || restored.Provenance.OutsideContent
+	}
+	provenanceJSON, err := canonicalJSON(provenance)
 	if err != nil {
 		return receipt, err
 	}
