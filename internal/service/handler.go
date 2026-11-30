@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,7 +42,10 @@ type Backend struct {
 	InferenceTimeout      time.Duration
 	Visualizer            bool
 	VisualizerStyleHashes []string
-	AllowedProxyHost      string
+	// AllowedProxyHosts lists the exact host:port authorities of private HTTPS
+	// proxies in front of the server. Each is trusted alone: a request's Origin
+	// must name the same host it arrived on, never another listed one.
+	AllowedProxyHosts []string
 	// Logger optionally receives secret-free structured operational events.
 	Logger *slog.Logger
 }
@@ -158,12 +160,8 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			return nil, err
 		}
 	}
-	if backend.AllowedProxyHost != "" {
-		host, port, err := net.SplitHostPort(backend.AllowedProxyHost)
-		portNumber, portErr := strconv.Atoi(port)
-		if err != nil || portErr != nil || portNumber < 1 || portNumber > 65535 || host == "" || strings.ContainsAny(host, "/@?#\\") || strings.IndexFunc(host, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-			return nil, errors.New("allowed proxy host must be an exact hostname and port")
-		}
+	if err := validateProxyHosts(backend.AllowedProxyHosts); err != nil {
+		return nil, err
 	}
 	if len(backend.VisualizerStyleHashes) > 4 || (!backend.Visualizer && len(backend.VisualizerStyleHashes) > 0) {
 		return nil, errors.New("visualizer style hashes require an enabled visualizer and at most four hashes")
@@ -375,11 +373,11 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: 131072, PropagateRequestCancellation: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The MCP SDK only accepts loopback Hosts here. For the configured HTTPS
+		// The MCP SDK only accepts loopback Hosts here. For a configured HTTPS
 		// proxy Host, check Origin above and pass a loopback Host to the SDK;
 		// leave all other Hosts to its default check.
 		scheme := "http"
-		if proxyHostMatches(r.Host, backend.AllowedProxyHost) {
+		if proxyHostsMatch(r.Host, backend.AllowedProxyHosts) {
 			scheme = "https"
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && !originsMatch(origin, scheme+"://"+r.Host) {
@@ -426,7 +424,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 	audit.event("startup", nil, auditFields{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Browser owner APIs, pairing and MCP accept only local access or the
-		// explicitly configured private proxy, so a rebound DNS name cannot reach
+		// explicitly configured private proxies, so a rebound DNS name cannot reach
 		// them from a web page. Never reflect the supplied Host in errors.
 		if r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/visualizer/api/") || strings.HasPrefix(r.URL.Path, "/pair/") {
 			host := r.Host
@@ -435,7 +433,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			}
 			ip := net.ParseIP(host)
 			local := host == "localhost" || (ip != nil && ip.IsLoopback())
-			if !local && !proxyHostMatches(r.Host, backend.AllowedProxyHost) {
+			if !local && !proxyHostsMatch(r.Host, backend.AllowedProxyHosts) {
 				http.Error(w, "Host rejected. Use the local server address or configure --allowed-proxy-host with the exact private HTTPS proxy hostname and port, then restart the server.", http.StatusForbidden)
 				return
 			}
@@ -494,10 +492,10 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			w.Header().Set("Cache-Control", "no-store")
 			switch r.URL.Path {
 			case "/pair/start":
-				pairings.start(w, r, visualizerOrigin(r, backend.AllowedProxyHost))
+				pairings.start(w, r, visualizerOrigin(r, backend.AllowedProxyHosts))
 				return
 			case "/pair/poll":
-				pairings.poll(w, r, visualizerOrigin(r, backend.AllowedProxyHost))
+				pairings.poll(w, r, visualizerOrigin(r, backend.AllowedProxyHosts))
 				return
 			case "/visualizer/api/pairings", "/visualizer/api/devices":
 				// The master bearer or owner browser session manages these
@@ -506,7 +504,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 					http.Error(w, "authentication required", http.StatusUnauthorized)
 					return
 				}
-				origin := visualizerOrigin(r, backend.AllowedProxyHost)
+				origin := visualizerOrigin(r, backend.AllowedProxyHosts)
 				if (r.Method != http.MethodGet && !originsMatch(r.Header.Get("Origin"), origin)) || (r.Header.Get("Origin") != "" && !originsMatch(r.Header.Get("Origin"), origin)) {
 					http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
 					return
@@ -522,7 +520,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 			}
 		}
 		if backend.Visualizer && r.URL.Path == "/visualizer/api/session" {
-			sessions.serve(w, r, tokenHash[:], masterBearerValid(r), backend.AllowedProxyHost)
+			sessions.serve(w, r, tokenHash[:], masterBearerValid(r), backend.AllowedProxyHosts)
 			return
 		}
 		if ownerRead, ok := ownerReads[r.URL.Path]; ok {
@@ -533,7 +531,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 				http.Error(w, "authentication required", http.StatusUnauthorized)
 				return
 			}
-			if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHost)) {
+			if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHosts)) {
 				http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
 				return
 			}
@@ -552,7 +550,7 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		}
 		if !authorized && backend.Visualizer && r.URL.Path == "/visualizer/api/context" {
 			if cookie, err := r.Cookie(visualizerCookieName); err == nil && sessions.valid(r, cookie.Value, tokenHash[:]) {
-				if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHost)) {
+				if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, backend.AllowedProxyHosts)) {
 					http.Error(w, "Origin rejected. Open the local server address or the configured private HTTPS proxy address; check --allowed-proxy-host and restart after configuration changes.", http.StatusForbidden)
 					return
 				}

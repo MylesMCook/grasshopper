@@ -181,7 +181,7 @@ func run() error {
 	flag.StringVar(&tokenizer, "tokenizer", "", "pinned Granite tokenizer.json")
 	flag.StringVar(&tokenFile, "token-file", "", "private bearer token file")
 	flag.StringVar(&listen, "listen", "127.0.0.1:8106", "loopback listen address")
-	flag.StringVar(&allowedProxyHost, "allowed-proxy-host", "", "exact HTTPS proxy Host, including port")
+	flag.StringVar(&allowedProxyHost, "allowed-proxy-host", "", "exact HTTPS proxy Host, including port; separate several with commas while moving to a new address")
 	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
 		return upgradeCommand(os.Args[2:])
 	}
@@ -202,6 +202,10 @@ func run() error {
 	}
 	if serverStopped {
 		return errors.New("server-stopped requires rotate-token")
+	}
+	proxyHosts, err := service.ParseProxyHosts(allowedProxyHost)
+	if err != nil {
+		return fmt.Errorf("--allowed-proxy-host: %w", err)
 	}
 	if quickstart {
 		if database != "" || library != "" || model != "" || tokenizer != "" || tokenFile != "" || createDB {
@@ -236,7 +240,6 @@ func run() error {
 		return err
 	}
 	var token string
-	var err error
 	if !quickstart {
 		token, err = readToken(tokenFile)
 		if err != nil {
@@ -276,7 +279,7 @@ func run() error {
 	if visualizerStyleHashes != "" {
 		styleHashes = strings.Split(visualizerStyleHashes, ",")
 	}
-	handler, err := service.NewHandler(service.Backend{Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)), Store: store, Version: serverVersion, Embedder: embedder, Model: embedding.ModelName, Visualizer: visualizer, VisualizerStyleHashes: styleHashes, AllowedProxyHost: allowedProxyHost}, token)
+	handler, err := service.NewHandler(service.Backend{Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)), Store: store, Version: serverVersion, Embedder: embedder, Model: embedding.ModelName, Visualizer: visualizer, VisualizerStyleHashes: styleHashes, AllowedProxyHosts: proxyHosts}, token)
 	if err != nil {
 		return err
 	}

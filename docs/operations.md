@@ -166,6 +166,17 @@ are optional templates, not an installer. Use absolute paths, keep one writer,
 and retain the previous configuration. Keep the loopback listener; an existing
 private HTTPS proxy needs `--allowed-proxy-host hostname:443` on every start.
 
+### Move to a new private address
+
+`--allowed-proxy-host` accepts a comma-separated list of exact `host:port`
+values, such as `old.example.ts.net:443,new.example.ts.net:443`. The server
+refuses empty entries and duplicates at startup. Each address is checked on its
+own: a page opened on one address cannot make requests through the other.
+
+1. Point the new address at the server and add it to the list. Restart.
+2. Move each client to the new address and check it connects.
+3. Remove the old address from the list and restart.
+
 ### macOS launchd
 
 The archive includes `packaging/macos/com.example.grasshopper.plist`. Replace

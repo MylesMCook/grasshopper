@@ -117,6 +117,9 @@ for a named PR and revision, then address findings and resolve conversations.
 Passing CI or a quota error is not a completed review. A late review cannot protect
 an already merged PR.
 
+- Never run `gh pr merge --auto`. Main has no required checks, so GitHub merges at once.
+- Before merging a PR that another PR is stacked on, retarget that one with `gh pr edit <number> --base main`, or `--delete-branch` closes it for good.
+
 ## PR review usage
 
 - Be frugal with external reviewers. Run relevant local checks, inspect the

@@ -9,7 +9,7 @@ import (
 
 func TestOwnerSignInOnlyUsesTrustedHostAndOrigin(t *testing.T) {
 	_, store := testServer(t, true)
-	handler, err := NewHandler(Backend{Store: store, Visualizer: true, AllowedProxyHost: "memory.example:443"}, testToken)
+	handler, err := NewHandler(Backend{Store: store, Visualizer: true, AllowedProxyHosts: []string{"memory.example:443"}}, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
