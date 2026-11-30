@@ -180,3 +180,151 @@ func TestRestoringADeviceHandoffKeepsTheProjectHandoff(t *testing.T) {
 		t.Fatal("restoring a device handoff archived the project-wide handoff other devices load")
 	}
 }
+
+// plantScope moves a saved record to a scope the current write path would not
+// choose, as an earlier release stored per-device handoffs.
+func plantScope(t *testing.T, w *Writer, id int64, scope Scope) {
+	t.Helper()
+	key, err := scope.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec("UPDATE chunks SET memory_scope=? WHERE id=?", key, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec("UPDATE memory_revisions SET record=json_set(record,'$.scope',json(?)) WHERE memory_id=?", key, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Moving an earlier release's device handoff to its own project archives the
+// source once, through the move, so the move's revision check and its
+// "Moved to" note survive instead of the move rolling back.
+func TestMovingADeviceHandoffToItsProjectArchivesTheSourceOnce(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, mac := "id:move-up", "synthetic-mac"
+	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "move-up-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantScope(t, w, saved.ID, Scope{Project: &project, Device: &mac})
+
+	moved, err := w.Move(ctx, MoveInput{ID: saved.ID, ExpectedRevision: saved.Revision, Project: &project, RequestID: "move-up", Provenance: Provenance{"memory-view", "owner browser", "move"}}, nil, "")
+	if err != nil {
+		t.Fatalf("moving a device handoff to its project failed: %v", err)
+	}
+	source, _ := w.RecordByID(ctx, saved.ID, nil)
+	if source == nil || !source.Archived || source.Revision != saved.Revision+1 || !strings.HasPrefix(source.Provenance.Source, "Moved to memory") {
+		t.Fatalf("source was not archived once by the move: %+v", source)
+	}
+	copied, _ := w.RecordByID(ctx, moved.ID, nil)
+	if copied == nil || copied.Archived || copied.Scope.Device != nil {
+		t.Fatalf("moved handoff is not the active project handoff: %+v", copied)
+	}
+}
+
+// A correction by key names the record's stored scope, so an earlier
+// release's device handoff stays correctable rather than having its device
+// dropped before the key lookup.
+func TestCorrectingADeviceHandoffByKeyKeepsItsScope(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, mac, key := "id:key-fix", "synthetic-mac", "release-handoff"
+	deviceScope := Scope{Project: &project, Device: &mac}
+	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Key: &key, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "key-fix-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantScope(t, w, saved.ID, deviceScope)
+
+	fixed, err := w.Write(ctx, WriteInput{Scope: deviceScope, Key: &key, ExpectedRevision: &saved.Revision, Content: "Mac: parser done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "correction"}, RequestID: "key-fix-2"}, nil, "")
+	if err != nil {
+		t.Fatalf("correction by key of a device handoff failed: %v", err)
+	}
+	record, _ := w.RecordByID(ctx, fixed.ID, nil)
+	if fixed.ID != saved.ID || record.Content != "Mac: parser done." || record.Scope.Device == nil {
+		t.Fatalf("correction did not update the stored device handoff in place: %+v %+v", fixed, record)
+	}
+}
+
+// A retry is compared with the payload the agent sent, so an identical retry
+// of a device-scoped handoff saved by the previous release, which stored that
+// payload's fingerprint, replays instead of reporting a conflict.
+func TestRetryOfAnEarlierReleasesHandoffReplays(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, mac := "id:retry", "synthetic-mac"
+	input := WriteInput{Scope: Scope{Project: &project, Device: &mac}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "retry-1"}
+	saved, err := w.Write(ctx, input, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := digest(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec("UPDATE memory_requests SET fingerprint=? WHERE request_id=?", submitted, input.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := w.Write(ctx, input, nil, "")
+	if err != nil || again != saved {
+		t.Fatalf("identical retry did not replay: %+v %v", again, err)
+	}
+}
+
+// The handoff limit applies to what is written new: an identical retry of an
+// overlong handoff saved before the limit replays, a move cannot make a new
+// overlong handoff, and an overlong historical revision can still be restored.
+func TestHandoffLimitAppliesOnlyToNewText(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, other := "id:limit-path", "id:limit-other"
+	long := strings.Repeat("a", 601)
+	plant := func(request string) Receipt {
+		t.Helper()
+		saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "decision", Provenance: Provenance{"codex", "synthetic", "before the limit"}, RequestID: request}, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.db.Exec("UPDATE chunks SET purpose='handoff' WHERE id=?", saved.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.db.Exec("UPDATE memory_revisions SET record=json_set(record,'$.purpose','handoff') WHERE memory_id=?", saved.ID); err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	old := plant("limit-old")
+	retry := WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "before the limit"}, RequestID: "limit-old"}
+	fingerprint, err := digest(retry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec("UPDATE memory_requests SET fingerprint=? WHERE request_id=?", fingerprint, retry.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.Write(ctx, retry, nil, ""); err != nil || again != old {
+		t.Fatalf("retry of an overlong handoff saved before the limit did not replay: %+v %v", again, err)
+	}
+
+	if _, err := w.Move(ctx, MoveInput{ID: old.ID, ExpectedRevision: old.Revision, Project: &other, RequestID: "limit-move", Provenance: Provenance{"memory-view", "owner browser", "move"}}, nil, ""); err == nil || !strings.Contains(err.Error(), "600") {
+		t.Fatalf("move saved a new overlong handoff: %v", err)
+	}
+
+	short := "Short now."
+	fixed, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &old.Revision, Content: short, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "shortened"}, RequestID: "limit-short"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := int64(1)
+	restored, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &fixed.Revision, RestoreRevision: &first, Purpose: "handoff", Provenance: Provenance{"memory-view", "owner browser", "restore"}, RequestID: "limit-restore"}, nil, "")
+	if err != nil {
+		t.Fatalf("restoring an overlong historical handoff failed: %v", err)
+	}
+	record, _ := w.RecordByID(ctx, restored.ID, nil)
+	if record.Content != long {
+		t.Fatalf("restore did not bring back the historical text: %d characters", len(record.Content))
+	}
+}
