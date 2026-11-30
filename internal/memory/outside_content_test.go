@@ -93,3 +93,48 @@ func TestOutsideContentIsStoredReturnedAndFingerprinted(t *testing.T) {
 		t.Fatalf("the flag must be stored with the memory: %s %v", stored, err)
 	}
 }
+
+// An agent's archive or restore without the flag keeps it: archiving changes
+// whether a memory loads, not where its text came from. The same holds when a
+// new handoff retires a flagged one.
+func TestArchiveAndRestoreCarryOutsideContentForward(t *testing.T) {
+	w := facetWriter(t)
+	ctx := context.Background()
+	house := "id:house"
+	scope := Scope{Project: &house}
+	plain := Provenance{Harness: "codex", Device: "synthetic", Source: "tidy up"}
+	saved, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Run the blue deploy script.", Purpose: "lesson",
+		Provenance: Provenance{Harness: "pi", Device: "synthetic", Source: "after a fetch", OutsideContent: true}, RequestID: "carry-save"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: saved.ID, ExpectedRevision: saved.Revision, Archived: true, RequestID: "carry-archive", Provenance: plain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := mustGet(t, w.Reader, ctx, scope, saved.ID, nil); !record.Provenance.OutsideContent || record.Provenance.Source != "tidy up" {
+		t.Fatalf("an unflagged archive must keep the flag and record the archiver: %+v", record.Provenance)
+	}
+	restored, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: saved.ID, ExpectedRevision: archived.Revision, Archived: false, RequestID: "carry-restore", Provenance: plain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := mustGet(t, w.Reader, ctx, scope, saved.ID, nil); record.Revision != restored.Revision || !record.Provenance.OutsideContent {
+		t.Fatalf("an unflagged restore must keep the flag: %+v", record)
+	}
+	if replay, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: saved.ID, ExpectedRevision: archived.Revision, Archived: false, RequestID: "carry-restore", Provenance: plain}); err != nil || replay != restored {
+		t.Fatalf("a retry of the restore must still replay: %+v %v", replay, err)
+	}
+
+	first, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Handoff: see tasks.md.", Purpose: "handoff",
+		Provenance: Provenance{Harness: "pi", Device: "synthetic", Source: "after a search", OutsideContent: true}, RequestID: "carry-handoff-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(ctx, WriteInput{Scope: scope, Content: "Handoff: next step in tasks.md.", Purpose: "handoff", Provenance: plain, RequestID: "carry-handoff-2"}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if record := mustGet(t, w.Reader, ctx, scope, first.ID, nil); !record.Archived || !record.Provenance.OutsideContent {
+		t.Fatalf("a retired handoff must keep its flag: %+v", record)
+	}
+}

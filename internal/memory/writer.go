@@ -688,10 +688,6 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 		}
 		return &record, err
 	}
-	provenanceJSON, err := canonicalJSON(Provenance{Harness: by.Harness, Device: by.Device, Source: fmt.Sprintf("Replaced by handoff %d", replacement)})
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.999999-07:00")
 	for _, stored := range olds {
 		id := stored.id
@@ -701,6 +697,12 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 		}
 		if old == nil {
 			continue
+		}
+		// The replaced handoff keeps its outside_content flag, as any archive does.
+		provenanceJSON, err := canonicalJSON(Provenance{Harness: by.Harness, Device: by.Device, Source: fmt.Sprintf("Replaced by handoff %d", replacement),
+			OutsideContent: by.OutsideContent || old.Provenance.OutsideContent})
+		if err != nil {
+			return err
 		}
 		if err := snapshot(ctx, tx, *old); err != nil {
 			return err
@@ -809,7 +811,12 @@ func archiveTx(ctx context.Context, tx *sql.Tx, input ArchiveInput, fingerprint 
 	if err = snapshot(ctx, tx, *old); err != nil {
 		return receipt, err
 	}
-	provenanceJSON, err := canonicalJSON(input.Provenance)
+	// Archiving changes whether a memory loads, not where its text came from,
+	// so an archiver that did not set outside_content keeps the memory's flag.
+	// The fingerprint above still covers only what the caller sent.
+	provenance := input.Provenance
+	provenance.OutsideContent = provenance.OutsideContent || old.Provenance.OutsideContent
+	provenanceJSON, err := canonicalJSON(provenance)
 	if err != nil {
 		return receipt, err
 	}
