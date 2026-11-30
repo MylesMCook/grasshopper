@@ -306,8 +306,7 @@ func commitOrRollback(tx *sql.Tx, err *error) {
 // the same receipt or reject a different payload. A nil vector leaves a new
 // record available to lexical search only.
 func (w *Writer) Write(ctx context.Context, input WriteInput, vector []float32, model string) (receipt Receipt, err error) {
-	scopeKey, err := input.Scope.Key()
-	if err != nil {
+	if _, err = input.Scope.Key(); err != nil {
 		return receipt, err
 	}
 	if input.ID == nil && input.ExpectedRevision == nil {
@@ -342,7 +341,19 @@ func (w *Writer) Write(ctx context.Context, input WriteInput, vector []float32, 
 			}
 		}
 	}
+	// A retry is compared with the payload the agent sent, which is also what
+	// earlier releases fingerprinted, so it replays whatever scope is stored.
 	fingerprint, err := digest(input)
+	if err != nil {
+		return receipt, err
+	}
+	if input.Purpose == "handoff" && input.ID == nil && input.ExpectedRevision == nil && input.Scope.Project != nil {
+		// A new handoff records project progress that every machine on the
+		// project needs. A correction keeps the scope it names, so a handoff an
+		// earlier release stored per device stays correctable by ID or key.
+		input.Scope.Device, input.Scope.Platform = nil, nil
+	}
+	scopeKey, err := input.Scope.Key()
 	if err != nil {
 		return receipt, err
 	}
@@ -351,12 +362,14 @@ func (w *Writer) Write(ctx context.Context, input WriteInput, vector []float32, 
 		return receipt, err
 	}
 	defer commitOrRollback(tx, &err)
-	return writeTx(ctx, tx, input, scopeKey, fingerprint, vector, model)
+	return writeTx(ctx, tx, input, scopeKey, fingerprint, vector, model, 0)
 }
 
 // writeTx performs an already validated write inside the caller's
-// transaction, so Move can copy and archive atomically.
-func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, fingerprint string, vector []float32, model string) (receipt Receipt, err error) {
+// transaction, so Move can copy and archive atomically. Move names its source
+// as moveSource so handoff retirement leaves it for Move's own archive, which
+// checks its revision and records where it moved; other callers pass 0.
+func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, fingerprint string, vector []float32, model string, moveSource int64) (receipt Receipt, err error) {
 	if previous, replayErr := replay(ctx, tx, input.RequestID, fingerprint); replayErr != nil {
 		return receipt, replayErr
 	} else if previous != nil {
@@ -372,11 +385,36 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 			return receipt, queryErr
 		}
 	}
+	if wide, ok := projectWide(input.Scope); ok && id == nil && input.Key != nil && input.ExpectedRevision != nil {
+		// A correction by key with the session scope that saved a handoff.
+		wideKey, keyErr := wide.Key()
+		if keyErr != nil {
+			return receipt, keyErr
+		}
+		var found int64
+		queryErr := tx.QueryRowContext(ctx, "SELECT id FROM chunks WHERE kind='memory' AND purpose='handoff' AND memory_scope=? AND preference_key=?", wideKey, *input.Key).Scan(&found)
+		if queryErr == nil {
+			id = &found
+		} else if !errors.Is(queryErr, sql.ErrNoRows) {
+			return receipt, queryErr
+		}
+	}
 	var current *Record
 	if id != nil {
 		current, err = getInTx(ctx, tx, input.Scope, *id, nil)
 		if err != nil {
 			return receipt, err
+		}
+		if current == nil {
+			if current, err = projectWideHandoff(ctx, tx, input.Scope, *id); err != nil {
+				return receipt, err
+			}
+			if current != nil {
+				input.Scope = current.Scope
+				if scopeKey, err = current.Scope.Key(); err != nil {
+					return receipt, err
+				}
+			}
 		}
 		if current == nil {
 			return receipt, errors.New("memory_not_found")
@@ -414,6 +452,12 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 	}
 	if strings.TrimSpace(content) == "" || len(content) > 32768 {
 		return receipt, errors.New("content must be 1-32768 bytes")
+	}
+	// The limit binds new handoff text, from a save, correction or move, after
+	// replay so a retry of a request saved before the limit still replays.
+	// Restoring a historical revision brings back text that was already kept.
+	if n := utf8.RuneCountInString(content); input.Purpose == "handoff" && restored == nil && n > maxHandoffChars {
+		return receipt, fmt.Errorf("handoff is %d characters; keep it to %d and put details in files or the task tracker", n, maxHandoffChars)
 	}
 	// A correction keeps metadata it does not resend. A title derived from the
 	// old text was never chosen, so it follows the new text instead.
@@ -548,11 +592,36 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 		return receipt, err
 	}
 	if !newRecord.Archived && newRecord.Purpose == "handoff" {
-		if err = retireHandoffs(ctx, tx, input.Scope, scopeKey, *id, input.Provenance); err != nil {
+		if err = retireHandoffs(ctx, tx, input.Scope, scopeKey, *id, moveSource, input.Provenance); err != nil {
 			return receipt, err
 		}
 	}
 	return acknowledge(ctx, tx, input.RequestID, fingerprint, Receipt{*id, revision, false})
+}
+
+// projectWide returns the project-wide scope when scope narrows a project to a
+// device or platform.
+func projectWide(scope Scope) (Scope, bool) {
+	if scope.Legacy || scope.Project == nil || (scope.Device == nil && scope.Platform == nil) {
+		return Scope{}, false
+	}
+	return Scope{Project: scope.Project}, true
+}
+
+// projectWideHandoff finds memory id when an agent names it with the session
+// scope that saved it: a new project handoff drops device and platform before
+// storing, so the agent's own scope no longer matches. Only a project-wide
+// handoff in the same project qualifies; anything else stays not found.
+func projectWideHandoff(ctx context.Context, tx *sql.Tx, scope Scope, id int64) (*Record, error) {
+	wide, ok := projectWide(scope)
+	if !ok {
+		return nil, nil
+	}
+	record, err := getInTx(ctx, tx, wide, id, nil)
+	if err != nil || record == nil || record.Purpose != "handoff" {
+		return nil, err
+	}
+	return record, nil
 }
 
 // checkDuplicate refuses a change that would make a second active memory with
@@ -569,39 +638,69 @@ func checkDuplicate(ctx context.Context, tx *sql.Tx, scopeKey, memoryType, purpo
 	return err
 }
 
-// retireHandoffs archives the earlier active handoffs in a new handoff's exact
-// scope, inside the same transaction, so each scope keeps one current handoff.
-// Archiving adds a revision rather than deleting, so the owner can still read
-// or restore a replaced handoff. Its provenance names the replacing record.
-func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey string, replacement int64, by Provenance) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM chunks WHERE kind='memory' AND archived=0 AND purpose='handoff' AND memory_scope=? AND id<>?`, scopeKey, replacement)
+// maxHandoffChars bounds a handoff so startup context stays short.
+const maxHandoffChars = 600
+
+// retireHandoffs archives the earlier active handoffs that a new handoff
+// replaces, inside the same transaction. A project-wide handoff replaces every
+// handoff in its project whatever their device or platform (earlier releases
+// stored some per device). Any other handoff, such as a restored per-device
+// one, replaces only its exact scope, so it never hides the project-wide
+// handoff from other devices. Archiving adds a revision rather than deleting,
+// so the owner can still read or restore a replaced handoff. Its provenance
+// names the replacing record. A nonzero keep is a move's source, which the
+// move archives itself.
+func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey string, replacement, keep int64, by Provenance) error {
+	var project *string
+	if scope.Device == nil && scope.Platform == nil {
+		project = scope.Project
+	}
+	// A scope that is not JSON (legacy or damaged) never matches a project, and
+	// CASE keeps json_extract from failing on it whatever order SQLite
+	// evaluates the predicates in.
+	rows, err := tx.QueryContext(ctx, `SELECT id,memory_scope FROM chunks WHERE kind='memory' AND archived=0 AND purpose='handoff' AND id NOT IN (?,?)
+ AND (memory_scope=? OR (? IS NOT NULL AND json_extract(CASE WHEN json_valid(memory_scope) THEN memory_scope ELSE '{}' END,'$.project')=?))`, replacement, keep, scopeKey, project, project)
 	if err != nil {
 		return err
 	}
-	var ids []int64
+	type stored struct {
+		id  int64
+		raw string
+	}
+	var olds []stored
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var old stored
+		if err := rows.Scan(&old.id, &old.raw); err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, id)
+		olds = append(olds, old)
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	// Reload each candidate by ID in its stored scope text, which may order
+	// keys differently from Scope.Key; skip one that is no longer there.
+	reload := func(old stored) (*Record, error) {
+		record, err := scanRecord(tx.QueryRowContext(ctx, "SELECT "+recordColumns+" FROM chunks WHERE id=? AND kind='memory' AND memory_scope=?", old.id, old.raw))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return &record, err
 	}
 	provenanceJSON, err := canonicalJSON(Provenance{Harness: by.Harness, Device: by.Device, Source: fmt.Sprintf("Replaced by handoff %d", replacement)})
 	if err != nil {
 		return err
 	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.999999-07:00")
-	for _, id := range ids {
-		old, err := getInTx(ctx, tx, scope, id, nil)
+	for _, stored := range olds {
+		id := stored.id
+		old, err := reload(stored)
 		if err != nil {
 			return err
 		}
 		if old == nil {
-			return errors.New("memory_not_found")
+			continue
 		}
 		if err := snapshot(ctx, tx, *old); err != nil {
 			return err
@@ -609,7 +708,7 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 		if _, err := tx.ExecContext(ctx, "UPDATE chunks SET archived=1,revision=revision+1,updated_at=?,provenance=? WHERE id=? AND revision=?", now, string(provenanceJSON), id, old.Revision); err != nil {
 			return err
 		}
-		current, err := getInTx(ctx, tx, scope, id, nil)
+		current, err := reload(stored)
 		if err != nil {
 			return err
 		}
@@ -684,6 +783,14 @@ func archiveTx(ctx context.Context, tx *sql.Tx, input ArchiveInput, fingerprint 
 		return receipt, err
 	}
 	if old == nil {
+		if old, err = projectWideHandoff(ctx, tx, input.Scope, input.ID); err != nil {
+			return receipt, err
+		}
+		if old != nil {
+			input.Scope = old.Scope
+		}
+	}
+	if old == nil {
 		return receipt, errors.New("memory_not_found")
 	}
 	if old.Revision != input.ExpectedRevision {
@@ -730,7 +837,7 @@ func archiveTx(ctx context.Context, tx *sql.Tx, input ArchiveInput, fingerprint 
 		if keyErr != nil {
 			return receipt, keyErr
 		}
-		if err = retireHandoffs(ctx, tx, current.Scope, scopeKey, input.ID, input.Provenance); err != nil {
+		if err = retireHandoffs(ctx, tx, current.Scope, scopeKey, input.ID, 0, input.Provenance); err != nil {
 			return receipt, err
 		}
 	}
@@ -829,7 +936,7 @@ func (w *Writer) Move(ctx context.Context, input MoveInput, vector []float32, mo
 	if err != nil {
 		return receipt, err
 	}
-	copied, err := writeTx(ctx, tx, copyInput, targetKey, copyFingerprint, vector, model)
+	copied, err := writeTx(ctx, tx, copyInput, targetKey, copyFingerprint, vector, model, old.ID)
 	if err != nil {
 		return receipt, err
 	}
