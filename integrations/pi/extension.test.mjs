@@ -24,8 +24,15 @@ function load(branch = []) {
     return event.input;
   };
   const store = () => call("mcp__grasshopper__store", { content: "x", provenance: { harness: "pi", device: "mac", source: "test" } });
-  return { call, store };
+  // Switches to another session or branch with its own history, as Pi does on
+  // /new, /resume, /fork or /tree, and fires that event.
+  const emit = (name, reason, history = []) => {
+    branch = history;
+    for (const handler of handlers[name] || []) handler({ type: name, reason }, ctx);
+  };
+  return { call, store, emit };
 }
+const toolResult = (toolName, nested = []) => ({ type: "message", message: { role: "toolResult", toolName, content: [], ...(nested.length ? { nestedCalls: { calls: nested.map((name) => ({ name })) } } : {}) } });
 
 test("a Grasshopper save is unmarked until the session reads outside content", () => {
   const pi = load();
@@ -60,4 +67,19 @@ test("a save the agent already marked stays marked, and malformed calls pass thr
   assert.equal(input.provenance.outside_content, true);
   pi.call("web_search", {});
   assert.deepEqual(pi.call("mcp__grasshopper__store", { content: "no provenance" }), { content: "no provenance" });
+});
+
+test("outside content read in one session does not mark saves in the next", () => {
+  const pi = load();
+  pi.call("web_search", {});
+  assert.equal(pi.store().provenance.outside_content, true);
+  for (const reason of ["new", "fork", "startup"]) {
+    pi.call("web_search", {});
+    pi.emit("session_start", reason, [toolResult("read")]);
+    assert.equal(pi.store().provenance.outside_content, undefined, `a session started by ${reason} begins unmarked`);
+  }
+  pi.emit("session_start", "resume", [toolResult("fetch_content")]);
+  assert.equal(pi.store().provenance.outside_content, true, "a resumed session that fetched a page stays marked");
+  pi.emit("session_tree", undefined, [toolResult("read")]);
+  assert.equal(pi.store().provenance.outside_content, undefined, "moving to a branch that read nothing outside unmarks it");
 });

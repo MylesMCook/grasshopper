@@ -255,8 +255,16 @@ export default function (pi: any) {
   // calls say so in provenance.outside_content, so the owner sees it before
   // keeping the memory. Pi runs tool_call before every call, including calls
   // made from codemode, and the server sees the changed input. A flag the
-  // agent set itself is never cleared.
+  // agent set itself is never cleared. The mark covers only the current
+  // session and branch: starting, resuming or forking a session, or moving to
+  // another branch, recomputes it from that history, so outside content read
+  // in one session never marks saves in the next.
   let readOutside = false;
+  const recompute = (_event: any, ctx: any) => {
+    readOutside = branchReadOutside(ctx);
+  };
+  pi.on("session_start", recompute);
+  pi.on("session_tree", recompute);
   pi.on("tool_call", (event: any, ctx: any) => {
     const name = String(event.toolName ?? "");
     if (readsOutside(name)) {
