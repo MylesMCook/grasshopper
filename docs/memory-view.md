@@ -22,7 +22,8 @@ five agent tools do not change; this page decides what the owner sees.
 - **Where it applies**: a project, or All projects (global). Device and
   platform scopes still exist and show only when a memory has them.
 - **Who saved it**: "you" for the owner's edits and kept memories the owner
-  wrote; otherwise the agent from its provenance.
+  wrote; "you, in pub" for changes the owner made in a review client's app;
+  otherwise the agent from its provenance.
 - **Outside content**: an agent that read web pages or another MCP server's
   results before saving sets `provenance.outside_content`. A suggestion's row
   and its panel say "after reading outside content", and so does each such
@@ -69,6 +70,12 @@ five agent tools do not change; this page decides what the owner sees.
 - Add memory and Edit share one form. The text box grows with the text;
   Cmd/Ctrl+Enter saves and Escape cancels. A memory the owner adds is kept at
   once and saved as a preference for the chosen project or All projects.
+
+- A device's panel has Review, off by default. "Allow review" asks "Let pub
+  read and change every memory? Its changes count as yours." before turning it
+  on; "Turn off" needs no confirm. The Agents row then says "Reviews all
+  memory". Review belongs to that one connection: disconnecting ends it and
+  connecting again starts without it. See [Review clients](connection-flow.md#review-clients).
 
 - The owner can name a device in its panel. The name shows wherever the
   device appears; its ID, used in tokens, scopes and provenance, never changes
@@ -170,6 +177,12 @@ Feature: Owner reviews and manages memories
     Then the machine shows as active with its last-seen time
     And a revoked machine shows no activity
 
+  Scenario: The owner reviews memory from another app
+    Given the owner allowed review for the connected device "pub"
+    When the owner keeps or edits a memory in pub
+    Then the memory view shows it as saved by "you, in pub"
+    And disconnecting pub or turning review off stops it at once
+
   Scenario: Edits never overwrite newer changes
     Given an agent changed a memory while the owner was editing it
     When the owner saves
@@ -180,7 +193,8 @@ Feature: Owner reviews and manages memories
 Server behavior is covered by `internal/memory/handoff_retention_test.go`,
 `internal/memory/client_tokens_test.go`, `internal/memory/review_due_test.go`,
 `internal/memory/outside_content_test.go`,
-`internal/service/visualizer_review_test.go` and
-`internal/service/visualizer_move_test.go` and
-`internal/service/visualizer_create_test.go`. Browser behavior is covered by
+`internal/service/visualizer_review_test.go`,
+`internal/service/visualizer_move_test.go`,
+`internal/service/visualizer_create_test.go` and
+`internal/service/review_grant_test.go`. Browser behavior is covered by
 `internal/service/visualizer/app.test.cjs`.
