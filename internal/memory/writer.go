@@ -385,11 +385,36 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 			return receipt, queryErr
 		}
 	}
+	if wide, ok := projectWide(input.Scope); ok && id == nil && input.Key != nil && input.ExpectedRevision != nil {
+		// A correction by key with the session scope that saved a handoff.
+		wideKey, keyErr := wide.Key()
+		if keyErr != nil {
+			return receipt, keyErr
+		}
+		var found int64
+		queryErr := tx.QueryRowContext(ctx, "SELECT id FROM chunks WHERE kind='memory' AND purpose='handoff' AND memory_scope=? AND preference_key=?", wideKey, *input.Key).Scan(&found)
+		if queryErr == nil {
+			id = &found
+		} else if !errors.Is(queryErr, sql.ErrNoRows) {
+			return receipt, queryErr
+		}
+	}
 	var current *Record
 	if id != nil {
 		current, err = getInTx(ctx, tx, input.Scope, *id, nil)
 		if err != nil {
 			return receipt, err
+		}
+		if current == nil {
+			if current, err = projectWideHandoff(ctx, tx, input.Scope, *id); err != nil {
+				return receipt, err
+			}
+			if current != nil {
+				input.Scope = current.Scope
+				if scopeKey, err = current.Scope.Key(); err != nil {
+					return receipt, err
+				}
+			}
 		}
 		if current == nil {
 			return receipt, errors.New("memory_not_found")
@@ -574,6 +599,31 @@ func writeTx(ctx context.Context, tx *sql.Tx, input WriteInput, scopeKey, finger
 	return acknowledge(ctx, tx, input.RequestID, fingerprint, Receipt{*id, revision, false})
 }
 
+// projectWide returns the project-wide scope when scope narrows a project to a
+// device or platform.
+func projectWide(scope Scope) (Scope, bool) {
+	if scope.Legacy || scope.Project == nil || (scope.Device == nil && scope.Platform == nil) {
+		return Scope{}, false
+	}
+	return Scope{Project: scope.Project}, true
+}
+
+// projectWideHandoff finds memory id when an agent names it with the session
+// scope that saved it: a new project handoff drops device and platform before
+// storing, so the agent's own scope no longer matches. Only a project-wide
+// handoff in the same project qualifies; anything else stays not found.
+func projectWideHandoff(ctx context.Context, tx *sql.Tx, scope Scope, id int64) (*Record, error) {
+	wide, ok := projectWide(scope)
+	if !ok {
+		return nil, nil
+	}
+	record, err := getInTx(ctx, tx, wide, id, nil)
+	if err != nil || record == nil || record.Purpose != "handoff" {
+		return nil, err
+	}
+	return record, nil
+}
+
 // checkDuplicate refuses a change that would make a second active memory with
 // the same exact identity in a scope, which idx_memory_exact allows only once.
 func checkDuplicate(ctx context.Context, tx *sql.Tx, scopeKey, memoryType, purpose string, confirmed bool, contentHash string, except int64) error {
@@ -724,6 +774,14 @@ func archiveTx(ctx context.Context, tx *sql.Tx, input ArchiveInput, fingerprint 
 	old, err := getInTx(ctx, tx, input.Scope, input.ID, nil)
 	if err != nil {
 		return receipt, err
+	}
+	if old == nil {
+		if old, err = projectWideHandoff(ctx, tx, input.Scope, input.ID); err != nil {
+			return receipt, err
+		}
+		if old != nil {
+			input.Scope = old.Scope
+		}
 	}
 	if old == nil {
 		return receipt, errors.New("memory_not_found")

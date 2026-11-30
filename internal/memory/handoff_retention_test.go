@@ -328,3 +328,64 @@ func TestHandoffLimitAppliesOnlyToNewText(t *testing.T) {
 		t.Fatalf("restore did not bring back the historical text: %d characters", len(record.Content))
 	}
 }
+
+// An agent that saved a handoff with its session scope (project, device and
+// platform) stores it project-wide, and can still archive or correct it by ID
+// or key with that same session scope. The fallback reaches only project-wide
+// handoffs in the named project.
+func TestSessionScopeReachesItsProjectWideHandoff(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, otherProject, mac, macos, key := "id:session", "id:elsewhere", "synthetic-mac", "macos", "session-handoff"
+	session := Scope{Project: &project, Device: &mac, Platform: &macos}
+	by := Provenance{"codex", "synthetic", "end of session"}
+	saved, err := w.Write(ctx, WriteInput{Scope: session, Key: &key, Content: "Parser half done.", Purpose: "handoff", Provenance: by, RequestID: "session-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fixed, err := w.Write(ctx, WriteInput{Scope: session, ID: &saved.ID, ExpectedRevision: &saved.Revision, Content: "Parser done.", Purpose: "handoff", Provenance: by, RequestID: "session-2"}, nil, "")
+	if err != nil {
+		t.Fatalf("correction by ID with the session scope: %v", err)
+	}
+	byKey, err := w.Write(ctx, WriteInput{Scope: session, Key: &key, ExpectedRevision: &fixed.Revision, Content: "Parser done; tests next.", Purpose: "handoff", Provenance: by, RequestID: "session-3"}, nil, "")
+	if err != nil || byKey.ID != saved.ID {
+		t.Fatalf("correction by key with the session scope: %+v %v", byKey, err)
+	}
+	record, _ := w.RecordByID(ctx, saved.ID, nil)
+	if record.Content != "Parser done; tests next." || record.Scope.Device != nil || record.Scope.Platform != nil {
+		t.Fatalf("correction did not update the project-wide handoff in place: %+v", record)
+	}
+
+	// The fallback never reaches another project.
+	if _, err := w.Archive(ctx, ArchiveInput{Scope: Scope{Project: &otherProject, Device: &mac}, ID: saved.ID, ExpectedRevision: byKey.Revision, Archived: true, RequestID: "session-wrong-project", Provenance: by}); err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+		t.Fatalf("archive reached a handoff in another project: %v", err)
+	}
+	// Revision checks still apply.
+	if _, err := w.Archive(ctx, ArchiveInput{Scope: session, ID: saved.ID, ExpectedRevision: saved.Revision, Archived: true, RequestID: "session-stale", Provenance: by}); err == nil || !strings.Contains(err.Error(), "revision_conflict") {
+		t.Fatalf("stale archive was not refused: %v", err)
+	}
+	archive := ArchiveInput{Scope: session, ID: saved.ID, ExpectedRevision: byKey.Revision, Archived: true, RequestID: "session-archive", Provenance: by}
+	archived, err := w.Archive(ctx, archive)
+	if err != nil {
+		t.Fatalf("archive by ID with the session scope: %v", err)
+	}
+	if again, err := w.Archive(ctx, archive); err != nil || again != archived {
+		t.Fatalf("archive retry did not replay: %+v %v", again, err)
+	}
+	if record, _ := w.RecordByID(ctx, saved.ID, nil); !record.Archived {
+		t.Fatal("handoff was not archived")
+	}
+
+	// The fallback never reaches a project-wide record that is not a handoff.
+	decision, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Use SQLite.", Purpose: "decision", Provenance: by, RequestID: "session-decision"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Archive(ctx, ArchiveInput{Scope: session, ID: decision.ID, ExpectedRevision: decision.Revision, Archived: true, RequestID: "session-decision-archive", Provenance: by}); err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+		t.Fatalf("archive reached a project-wide decision through a device scope: %v", err)
+	}
+	if _, err := w.Write(ctx, WriteInput{Scope: session, ID: &decision.ID, ExpectedRevision: &decision.Revision, Content: "Use Postgres.", Purpose: "decision", Provenance: by, RequestID: "session-decision-fix"}, nil, ""); err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+		t.Fatalf("correction reached a project-wide decision through a device scope: %v", err)
+	}
+}
