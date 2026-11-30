@@ -18,11 +18,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Node 24 runs the Pi extension's TypeScript directly for its test.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - name: Restore pinned embedding test assets
         run: node scripts/fetch-embedding-test-assets.mjs
       - run: go test ./...
       - run: go vet ./...
-      - run: node --test internal/service/visualizer/app.test.cjs web/connect.test.cjs web/setup.test.cjs
+      - run: >-
+          node --test internal/service/visualizer/app.test.cjs
+          web/connect.test.cjs web/setup.test.cjs
+          integrations/pi/extension.test.mjs
       - run: go build ./cmd/grasshopper ./cmd/grasshopper-server ./cmd/grasshopper-backup ./cmd/grasshopper-migrate ./cmd/grasshopper-bundle
       - name: Race checks
         if: runner.os != 'Windows'
