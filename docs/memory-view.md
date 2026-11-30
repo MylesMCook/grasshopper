@@ -72,7 +72,8 @@ five agent tools do not change; this page decides what the owner sees.
   once and saved as a preference for the chosen project or All projects.
 
 - A device's panel has Review, off by default. "Allow review" asks "Let pub
-  read and change every memory? Its changes count as yours." before turning it
+  read and change every memory? Its changes count as yours. Only allow this for
+  an app with its own connection, not a machine's agents." before turning it
   on; "Turn off" needs no confirm. The Agents row then says "Reviews all
   memory". Review belongs to that one connection: disconnecting ends it and
   connecting again starts without it. See [Review clients](connection-flow.md#review-clients).

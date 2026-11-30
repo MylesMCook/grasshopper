@@ -167,6 +167,25 @@ func TestReviewGrantBelongsToOneActiveCredential(t *testing.T) {
 	if device, granted := review(token); device != "" || granted {
 		t.Fatalf("revoked credential: %q %v", device, granted)
 	}
+	var rows int
+	if err := w.db.QueryRow(`SELECT count(*) FROM client_token_review WHERE token_id=?`, issued.ID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("revoking left the grant row: %d %v", rows, err)
+	}
+	// Even if a token row with this ID were ever replaced, nothing carries over.
+	reused := "synthetic-review-token-reused-0123456789"
+	reusedHash := sha256.Sum256([]byte(reused))
+	if _, err := w.db.Exec(`DELETE FROM client_tokens WHERE id=?`, issued.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(`INSERT INTO client_tokens(id,device,token_hash,created_at) VALUES(?,?,?,?)`, issued.ID, "pub", reusedHash[:], time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if device, granted := review(reused); device != "pub" || granted {
+		t.Fatalf("a reused token ID inherited review: %q %v", device, granted)
+	}
+	if _, err := w.RevokeClientToken(ctx, issued.ID); err != nil {
+		t.Fatal(err)
+	}
 	if tokens, _ := w.ListClientTokens(ctx); tokens[0].Review {
 		t.Fatal("a revoked credential is listed with review")
 	}

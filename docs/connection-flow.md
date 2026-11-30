@@ -146,10 +146,14 @@ connection checking. Real-machine results are recorded in [verification](verific
 
 A review client is an app the owner uses to review memory, such as pub. It
 pairs like any agent device, then the owner turns on review for that device
-in the memory view's Agents page. Review is a grant on one paired credential:
-removing it or disconnecting the device ends it on the next request, and
-pairing again under the same name starts without it. The client's MCP access
-does not change.
+in the memory view's Agents page. Review is a grant on one paired credential,
+and any process that can read that credential can use it. Grant it only to an
+app's own pairing, never to a machine's agent connection, which every agent
+on that machine shares. Removing the grant or disconnecting the device applies
+from the next request; a request already running finishes. Pairing again
+under the same name starts without the grant. The client's MCP access does
+not change, and MCP `store` and `archive` refuse the harness names
+`memory-view` and `owner-review`, so no agent can save as the owner.
 
 ### Authentication
 

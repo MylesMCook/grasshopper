@@ -377,11 +377,17 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "store", Title: "Save or correct memory", Description: "Use this when saving an explicit preference, accepted decision, verified lesson, or concise handoff with provenance and a request ID. The scope is where the memory applies: {} is not tied to a project, project limits it to one project, and device or platform are only for facts about one machine or OS. Give the memory the area it serves; a {} memory with an area loads only in projects that draw on that area, unless the owner marks it everywhere. A handoff applies to its whole project and holds at most 600 characters.", Annotations: write, InputSchema: writeSchema()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in memory.WriteInput) (*mcp.CallToolResult, storeOutput, error) {
+			if err := agentHarness(in.Provenance); err != nil {
+				return nil, storeOutput{}, err
+			}
 			receipt, embedded, err := saveMemory(ctx, in)
 			return nil, storeOutput{receipt, receipt.ID, receipt.Revision, receipt.Deduplicated, embedded}, agentReadError(err)
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "archive", Title: "Archive or restore memory", Description: "Use this when reversibly hiding or restoring a scoped record with an expected revision and request ID.", Annotations: write, InputSchema: objectSchema(map[string]any{"scope": scopeSchema(), "id": map[string]any{"type": "integer"}, "expected_revision": map[string]any{"type": "integer"}, "archived": map[string]any{"type": "boolean"}, "request_id": map[string]any{"type": "string"}, "provenance": provenanceSchema()}, "scope", "id", "expected_revision", "archived", "request_id", "provenance")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in memory.ArchiveInput) (*mcp.CallToolResult, memory.Receipt, error) {
+			if err := agentHarness(in.Provenance); err != nil {
+				return nil, memory.Receipt{}, err
+			}
 			receipt, err := backend.Store.Archive(ctx, in)
 			return nil, receipt, agentReadError(err)
 		})
@@ -606,14 +612,26 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 }
 
 // reviewRoutes are the owner routes a review grant opens: reading every
-// memory and acting on one by ID and expected revision, including Keep on a
-// memory due for review. Export, areas the owner defines, sessions, pairings
-// and devices stay owner-only.
+// memory, adding one, setting a memory's area, and editing, archiving, moving
+// or keeping one (including Keep on a memory due for review) at an expected
+// revision. Export, areas the owner defines, sessions, pairings and devices
+// stay owner-only.
 var reviewRoutes = map[string]bool{
 	"/visualizer/api/context": true, "/visualizer/api/search": true, "/visualizer/api/record": true,
 	"/visualizer/api/startup": true, "/visualizer/api/areas": true, "/visualizer/api/update": true,
 	"/visualizer/api/archive": true, "/visualizer/api/move": true, "/visualizer/api/create": true,
 	"/visualizer/api/areas/memory": true, "/visualizer/api/review": true,
+}
+
+// agentHarness refuses the harness names the memory view counts as the
+// owner's. Only the server sets them, on the owner's own actions, so an agent
+// cannot make its save or archive look like the owner's.
+func agentHarness(provenance memory.Provenance) error {
+	switch strings.ToLower(strings.TrimSpace(provenance.Harness)) {
+	case ownerProvenance.Harness, reviewHarness:
+		return errors.New("invalid harness: " + ownerProvenance.Harness + " and " + reviewHarness + " are reserved for the owner's own actions; name your agent harness")
+	}
+	return nil
 }
 
 // agentReadError keeps missing and out-of-scope records indistinguishable while

@@ -175,18 +175,31 @@ func (r *Reader) ListClientTokens(ctx context.Context) ([]ClientToken, error) {
 	return result, rows.Err()
 }
 
-// RevokeClientToken marks an active token as revoked. It reports false for
-// an unknown or already revoked ID.
+// RevokeClientToken marks an active token as revoked and removes its review
+// grant. It reports false for an unknown or already revoked ID.
 func (w *Writer) RevokeClientToken(ctx context.Context, id int64) (bool, error) {
 	if id <= 0 {
 		return false, errors.New("invalid client token ID")
 	}
-	result, err := w.db.ExecContext(ctx, `UPDATE client_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	// The grant goes with the credential in one transaction, so a token row
+	// that ever reused this ID could not inherit it.
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE client_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
 	if err != nil {
 		return false, err
 	}
 	count, err := result.RowsAffected()
-	return count == 1, err
+	if err != nil || count != 1 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM client_token_review WHERE token_id=?`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // TouchClientToken records that an active device token authenticated now.

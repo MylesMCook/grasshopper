@@ -289,6 +289,9 @@ func omittedTitles(ctx context.Context, store *memory.Writer, page memory.Page) 
 // The owner's actions are attributed to the memory view, not to an agent.
 var ownerProvenance = memory.Provenance{Harness: "memory-view", Device: "owner browser", Source: "Owner action in the memory view"}
 
+// reviewHarness marks the owner's writes made through a review grant.
+const reviewHarness = "owner-review"
+
 // reviewerKey marks a request authorized by a review grant. Its value is the
 // granted credential's device ID.
 type reviewerKey struct{}
@@ -305,7 +308,7 @@ func reviewer(r *http.Request) string {
 // owner's and names the device.
 func actorProvenance(r *http.Request) memory.Provenance {
 	if device := reviewer(r); device != "" {
-		return memory.Provenance{Harness: "owner-review", Device: device, Source: "Owner action in " + device}
+		return memory.Provenance{Harness: reviewHarness, Device: device, Source: "Owner action in " + device}
 	}
 	return ownerProvenance
 }

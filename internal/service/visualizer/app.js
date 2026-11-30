@@ -1276,7 +1276,7 @@ function devicePanel(panel) {
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'quiet', 'aria-disabled': saving, 'data-key': `review-off:${device.id}`, onclick: () => setReview(device, false, panel) }, 'Turn off')))
       : panel.confirmReview
         ? h('div', { class: 'confirm', role: 'group', 'aria-labelledby': 'review-question' },
-          h('p', { class: 'label', id: 'review-question', tabindex: '-1', text: `Let ${name} read and change every memory? Its changes count as yours.` }),
+          h('p', { class: 'label', id: 'review-question', tabindex: '-1', text: `Let ${name} read and change every memory? Its changes count as yours. Only allow this for an app with its own connection, not a machine's agents.` }),
           h('div', { class: 'actions' },
             h('button', { type: 'button', class: 'btn', 'aria-disabled': saving, 'data-key': `review-confirm:${device.id}`, onclick: () => setReview(device, true, panel) }, 'Allow'),
             h('button', { type: 'button', class: 'quiet muted', 'data-key': `review-cancel:${device.id}`, onclick: () => { panel.confirmReview = false; render(); focusByKey(`review-open:${device.id}`); } }, 'Cancel')))

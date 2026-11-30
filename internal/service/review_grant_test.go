@@ -102,17 +102,23 @@ func clientSessionWithToken(t *testing.T, server *httptest.Server, token string)
 
 type ownerRoute struct{ method, path, body string }
 
-// excludedRoutes are owner routes a review grant never opens.
-var excludedRoutes = []ownerRoute{
-	{http.MethodPost, "/visualizer/api/export", `{"all":true}`},
-	{http.MethodPost, "/visualizer/api/areas/create", `{"name":"Work"}`},
-	{http.MethodPost, "/visualizer/api/areas/project", `{"project":"id:x","areas":[]}`},
-	{http.MethodPost, "/visualizer/api/session", `{}`},
-	{http.MethodPost, "/visualizer/api/session/revoke-all", `{}`},
-	{http.MethodGet, "/visualizer/api/pairings", ``},
-	{http.MethodGet, "/visualizer/api/devices", ``},
-	{http.MethodPatch, "/visualizer/api/devices", `{"id":1,"review":true}`},
-	{http.MethodDelete, "/visualizer/api/devices", `{"id":1}`},
+// excludedRequests are owner routes a review grant never opens. Device
+// management targets another device, so a refusal cannot be mistaken for a
+// device acting only on itself.
+func excludedRequests(other int64) []ownerRoute {
+	id := jsonNumber(other)
+	return []ownerRoute{
+		{http.MethodPost, "/visualizer/api/export", `{"all":true}`},
+		{http.MethodPost, "/visualizer/api/areas/create", `{"name":"Work"}`},
+		{http.MethodPost, "/visualizer/api/areas/project", `{"project":"id:x","areas":[]}`},
+		{http.MethodPost, "/visualizer/api/session", `{}`},
+		{http.MethodPost, "/visualizer/api/session/revoke-all", `{}`},
+		{http.MethodGet, "/visualizer/api/pairings", ``},
+		{http.MethodGet, "/visualizer/api/devices", ``},
+		{http.MethodPatch, "/visualizer/api/devices", `{"id":` + id + `,"review":true}`},
+		{http.MethodPatch, "/visualizer/api/devices", `{"device":"other","label":"Renamed"}`},
+		{http.MethodDelete, "/visualizer/api/devices", `{"id":` + id + `}`},
+	}
 }
 
 // reviewRequests are the owner routes a review grant opens, each with a valid
@@ -152,7 +158,8 @@ func refused(route ownerRoute, origin string, status int) bool {
 func TestUngrantedDeviceIsRefusedOnEveryOwnerRoute(t *testing.T) {
 	server, store := testServer(t, true)
 	pairDevice(t, store, "pub", reviewToken)
-	routes := append(reviewRequests(t, store), excludedRoutes...)
+	other := pairDevice(t, store, "other", "synthetic-other-device-token-0123456789")
+	routes := append(reviewRequests(t, store), excludedRequests(other.ID)...)
 	for _, origin := range []string{"", server.URL} {
 		for _, route := range routes {
 			if status, data := deviceCall(t, server, reviewToken, route.method, route.path, route.body, origin); !refused(route, origin, status) {
@@ -168,6 +175,7 @@ func TestUngrantedDeviceIsRefusedOnEveryOwnerRoute(t *testing.T) {
 func TestReviewGrantOpensOnlyTheReviewRoutes(t *testing.T) {
 	server, store := testServer(t, true)
 	paired := pairDevice(t, store, "pub", reviewToken)
+	other := pairDevice(t, store, "other", "synthetic-other-device-token-0123456789")
 	routes := reviewRequests(t, store)
 	if len(routes) != len(reviewRoutes) {
 		t.Fatalf("test covers %d review routes, server opens %d", len(routes), len(reviewRoutes))
@@ -183,8 +191,21 @@ func TestReviewGrantOpensOnlyTheReviewRoutes(t *testing.T) {
 	}
 	status, data := ownerDevices(t, server, http.MethodGet, "")
 	var devices []memory.ClientToken
-	if status != 200 || json.Unmarshal(data, &devices) != nil || len(devices) == 0 || !devices[0].Review {
+	granted := false
+	if status == 200 && json.Unmarshal(data, &devices) == nil {
+		for _, device := range devices {
+			granted = granted || (device.ID == paired.ID && device.Review)
+		}
+	}
+	if !granted {
 		t.Fatalf("devices list does not show the grant: %d %s", status, data)
+	}
+	// A foreign Origin is refused on every route, reads and writes, before the
+	// handler runs: each write below then succeeds at the same revision.
+	for _, route := range routes {
+		if status, _ := deviceCall(t, server, reviewToken, route.method, route.path, route.body, "http://attacker.example"); status != http.StatusForbidden {
+			t.Errorf("granted %s with a foreign Origin: %d, want 403", route.path, status)
+		}
 	}
 	for _, route := range routes {
 		status, data := deviceCall(t, server, reviewToken, route.method, route.path, route.body, "")
@@ -193,23 +214,34 @@ func TestReviewGrantOpensOnlyTheReviewRoutes(t *testing.T) {
 		}
 	}
 	for _, origin := range []string{"", server.URL} {
-		for _, route := range excludedRoutes {
+		for _, route := range excludedRequests(other.ID) {
 			if status, data := deviceCall(t, server, reviewToken, route.method, route.path, route.body, origin); !refused(route, origin, status) {
 				t.Errorf("granted device reached excluded %s %s (Origin %q): %d: %s", route.method, route.path, origin, status, data)
 			}
 		}
 	}
-	if status, data := ownerDevices(t, server, http.MethodGet, ""); status != 200 || !strings.Contains(string(data), `"review":true`) {
-		t.Fatalf("the grant was changed by the device's own attempts: %s", data)
+	status, data = ownerDevices(t, server, http.MethodGet, "")
+	devices = nil
+	if status != 200 || json.Unmarshal(data, &devices) != nil {
+		t.Fatalf("devices: %d %s", status, data)
+	}
+	for _, device := range devices {
+		if device.ID == paired.ID && (!device.Review || device.RevokedAt != nil) {
+			t.Fatalf("the caller's own grant changed: %+v", device)
+		}
+		if device.ID == other.ID && (device.Review || device.RevokedAt != nil || device.Label != nil) {
+			t.Fatalf("a review client changed another device: %+v", device)
+		}
 	}
 	// A matching Origin is accepted; a mismatched one is refused before any read.
 	if status, data := deviceCall(t, server, reviewToken, http.MethodPost, "/visualizer/api/context", `{}`, server.URL); status != http.StatusOK {
 		t.Fatalf("granted context with matching Origin: %d %s", status, data)
 	}
-	for _, route := range routes[:5] {
-		if status, _ := deviceCall(t, server, reviewToken, route.method, route.path, route.body, "http://attacker.example"); status != http.StatusForbidden {
-			t.Errorf("granted %s with a foreign Origin: %d, want 403", route.path, status)
-		}
+	// The owner's master token reports no review field.
+	if status, view := connectionReview(t, server, testToken); status != 200 || view["role"] != "owner" {
+		t.Fatalf("owner connection: %d %v", status, view)
+	} else if _, ok := view["review"]; ok {
+		t.Fatalf("owner connection reports review: %v", view)
 	}
 	req, _ := http.NewRequest(http.MethodPost, server.URL+"/visualizer/api/context", strings.NewReader(`{}`))
 	req.Host = "attacker.example:8106"
@@ -439,4 +471,153 @@ func TestReviewClientKeepsADecisionThatCameDue(t *testing.T) {
 	if status, _ := deviceCall(t, server, reviewToken, http.MethodPost, "/visualizer/api/review", body, ""); status != http.StatusUnauthorized {
 		t.Fatalf("review after the grant was removed: %d, want 401", status)
 	}
+}
+
+// A request carrying both a valid owner session cookie and a granted bearer is
+// judged as the owner's browser, so it still needs the exact Origin.
+func TestOwnerCookieWithAGrantedBearerStillNeedsTheExactOrigin(t *testing.T) {
+	server, store := testServer(t, true)
+	paired := pairDevice(t, store, "pub", reviewToken)
+	setReview(t, server, paired.ID, true)
+	saved := agentSave(t, store, "cookie-and-bearer", "Cookie and bearer", "Both credentials at once.", "decision", false)
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/visualizer/api/session", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Origin", server.URL)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("owner sign-in: %v %v", resp, err)
+	}
+	resp.Body.Close()
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == visualizerCookieName {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("no owner session cookie")
+	}
+	both := func(path, body, origin string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+reviewToken)
+		req.AddCookie(cookie)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(data)
+	}
+	update := `{"action":"confirm","id":` + jsonNumber(saved.ID) + `,"expected_revision":1,"request_id":"cookie-and-bearer-keep"}`
+	for _, route := range []struct{ path, body string }{{"/visualizer/api/context", `{}`}, {"/visualizer/api/update", update}} {
+		for _, origin := range []string{"", "http://attacker.example"} {
+			if got, _ := both(route.path, route.body, origin); got != http.StatusForbidden {
+				t.Errorf("%s with cookie and granted bearer, Origin %q: %d, want 403", route.path, origin, got)
+			}
+		}
+	}
+	if current, _ := store.RecordByID(context.Background(), saved.ID, nil); current == nil || current.Confirmed {
+		t.Fatalf("a refused request changed the memory: %+v", current)
+	}
+	if got, body := both("/visualizer/api/update", update, server.URL); got != http.StatusOK {
+		t.Fatalf("update with cookie, granted bearer and exact Origin: %d %s", got, body)
+	}
+}
+
+// With two private proxy hosts, a review client on one host cannot present
+// the other host's Origin.
+func TestReviewClientOriginMustMatchItsProxyHost(t *testing.T) {
+	_, store := testServer(t, true)
+	handler, err := NewHandler(Backend{Store: store, Visualizer: true, AllowedProxyHosts: []string{"a.example:443", "b.example:443"}}, testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	paired := pairDevice(t, store, "pub", reviewToken)
+	if ok, err := store.SetClientTokenReview(context.Background(), paired.ID, true); err != nil || !ok {
+		t.Fatalf("grant: %v %v", ok, err)
+	}
+	for _, tc := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"b.example:443", "https://a.example", http.StatusForbidden},
+		{"a.example:443", "https://b.example", http.StatusForbidden},
+		{"b.example:443", "http://b.example", http.StatusForbidden},
+		{"b.example:443", "https://b.example", http.StatusOK},
+		{"b.example:443", "", http.StatusOK},
+	} {
+		for _, path := range []string{"/visualizer/api/context", "/visualizer/api/startup"} {
+			body := `{}`
+			if path == "/visualizer/api/startup" {
+				body = `{"scope":{},"budget":3000}`
+			}
+			resp := proxyRequest(t, server, http.MethodPost, path, tc.host, tc.origin, reviewToken, "", body)
+			if resp.StatusCode != tc.want {
+				t.Errorf("%s on Host %s with Origin %q: %d, want %d", path, tc.host, tc.origin, resp.StatusCode, tc.want)
+			}
+		}
+	}
+}
+
+// An agent cannot make a save or archive look like the owner's: the harness
+// names the memory view counts as the owner are set only by the server.
+func TestAgentsCannotClaimTheOwnersHarness(t *testing.T) {
+	server, store := testServer(t, true)
+	pairDevice(t, store, "laptop", "synthetic-agent-device-token-0123456789")
+	session := clientSessionWithToken(t, server, "synthetic-agent-device-token-0123456789")
+	saved := agentSave(t, store, "claim-owner", "Agent memory", "An agent's memory.", "decision", false)
+	project := "id:review"
+	for _, harness := range []string{"memory-view", "owner-review", " Owner-Review "} {
+		provenance := map[string]any{"harness": harness, "device": "laptop", "source": "pretending"}
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "store", Arguments: map[string]any{
+			"scope": map[string]any{"project": project}, "content": "Pretend the owner kept this.", "purpose": "decision",
+			"confirmed": true, "provenance": provenance, "request_id": "claim-" + harness,
+		}})
+		if err != nil || !result.IsError || !strings.Contains(toolText(result), "harness") {
+			t.Fatalf("store with harness %q: %+v %v", harness, result, err)
+		}
+		result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "archive", Arguments: map[string]any{
+			"scope": map[string]any{"project": project}, "id": saved.ID, "expected_revision": saved.Revision,
+			"archived": true, "request_id": "claim-archive-" + harness, "provenance": provenance,
+		}})
+		if err != nil || !result.IsError || !strings.Contains(toolText(result), "harness") {
+			t.Fatalf("archive with harness %q: %+v %v", harness, result, err)
+		}
+	}
+	if current, _ := store.RecordByID(context.Background(), saved.ID, nil); current == nil || current.Archived || current.Revision != saved.Revision {
+		t.Fatalf("a refused archive changed the memory: %+v", current)
+	}
+	page, err := store.Search(context.Background(), memory.Scope{Project: &project}, "Pretend the owner kept this", nil, "", 10, 16384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range page.Records {
+		if strings.Contains(record.Content, "Pretend the owner") {
+			t.Fatalf("a refused store was saved: %+v", record)
+		}
+	}
+	// An ordinary harness still saves.
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "store", Arguments: map[string]any{
+		"scope": map[string]any{"project": project}, "content": "An honest save.", "purpose": "decision", "confirmed": false,
+		"provenance": map[string]any{"harness": "codex-desktop", "device": "laptop", "source": "honest"}, "request_id": "honest-1",
+	}})
+	if err != nil || result.IsError {
+		t.Fatalf("ordinary store: %+v %v", result, err)
+	}
+}
+
+func toolText(result *mcp.CallToolResult) string {
+	text := ""
+	for _, content := range result.Content {
+		if c, ok := content.(*mcp.TextContent); ok {
+			text += c.Text
+		}
+	}
+	return text
 }

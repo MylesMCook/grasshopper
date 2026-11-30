@@ -1612,7 +1612,7 @@ test('Agents shows a review grant plainly and allows it only after a confirm', a
   assert.match(panel().textContent, /ReviewOff\./);
   ui.find('Allow review').click();
   assert.equal(ui.pending('/visualizer/api/devices').filter(request => request.method === 'PATCH').length, 0, 'opening the confirm sends nothing');
-  assert.match(panel().textContent, /Let mac read and change every memory\? Its changes count as yours\./);
+  assert.match(panel().textContent, /Let mac read and change every memory\? Its changes count as yours\. Only allow this for an app with its own connection, not a machine's agents\./);
   assert.equal(ui.document.activeElement?.id, 'review-question', 'focus goes to the question, not Allow');
   const allow = () => ui.app.querySelectorAll('button').find(node => node.getAttribute('data-key') === 'review-confirm:7');
   allow().click();
