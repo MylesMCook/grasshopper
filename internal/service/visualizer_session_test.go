@@ -137,7 +137,7 @@ func TestVisualizerSessionExpiresAndRejectsTampering(t *testing.T) {
 
 func TestVisualizerSessionCookieIsSecureOnPrivateHTTPSHost(t *testing.T) {
 	_, store := testServer(t, true)
-	handler, err := NewHandler(Backend{Store: store, Visualizer: true, AllowedProxyHost: "private.example:8456"}, testToken)
+	handler, err := NewHandler(Backend{Store: store, Visualizer: true, AllowedProxyHosts: []string{"private.example:8456"}}, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
