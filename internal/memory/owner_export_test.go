@@ -12,7 +12,7 @@ func TestOwnerExportScopeDimensionsAndArchivedReviewUnion(t *testing.T) {
 	one, two, device, otherDevice, mac, windows := "id:export-one", "id:export-two", "export-device", "other-device", "macos", "windows"
 	save := func(label string, scope Scope, confirmed bool) Receipt {
 		title := label
-		receipt, err := w.Write(ctx, WriteInput{Scope: scope, Title: &title, Content: label, Purpose: "observation", Confirmed: confirmed, Provenance: Provenance{"test", "synthetic", "export scope regression"}, RequestID: label}, nil, "")
+		receipt, err := w.Write(ctx, WriteInput{Scope: scope, Title: &title, Content: label, Purpose: "observation", Confirmed: confirmed, Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "export scope regression"}, RequestID: label}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -24,7 +24,7 @@ func TestOwnerExportScopeDimensionsAndArchivedReviewUnion(t *testing.T) {
 	mismatchedDevice := save("export-other-device", Scope{Project: &one, Device: &otherDevice}, false)
 	mismatchedPlatform := save("export-other-platform", Scope{Project: &one, Platform: &windows}, false)
 	archived := save("export-archived-selected", Scope{Project: &one, Device: &device}, true)
-	_, err := w.Archive(ctx, ArchiveInput{Scope: Scope{Project: &one, Device: &device}, ID: archived.ID, ExpectedRevision: 1, Archived: true, RequestID: "export-archived", Provenance: Provenance{"test", "synthetic", "archive fixture"}})
+	_, err := w.Archive(ctx, ArchiveInput{Scope: Scope{Project: &one, Device: &device}, ID: archived.ID, ExpectedRevision: 1, Archived: true, RequestID: "export-archived", Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "archive fixture"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestOwnerExportKeepsOneSnapshotWhileNewScopeAndContentCommit(t *testing.T) 
 		t.Fatal(err)
 	}
 	title := "before atomic change"
-	saved, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "before atomic change", Title: &title, Purpose: "observation", Confirmed: true, Provenance: Provenance{"test", "synthetic", "stream snapshot"}, RequestID: "stream-snapshot"}, nil, "")
+	saved, err := w.Write(ctx, WriteInput{Scope: Scope{}, Content: "before atomic change", Title: &title, Purpose: "observation", Confirmed: true, Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "stream snapshot"}, RequestID: "stream-snapshot"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var testProvenance = Provenance{"fixture", "synthetic-mac", "synthetic correction test"}
+var testProvenance = Provenance{Harness: "fixture", Device: "synthetic-mac", Source: "synthetic correction test"}
 
 func TestCorrectionKeepsMetadataItDoesNotResend(t *testing.T) {
 	w := fixtureWriter(t)

@@ -23,7 +23,7 @@ func TestStartupRecallBalancesScopes(t *testing.T) {
 	save := func(scope Scope, purpose, label string) {
 		t.Helper()
 		title := label
-		_, err := w.Write(ctx, WriteInput{Scope: scope, Title: &title, Content: label + strings.Repeat(" detail", 90), Purpose: purpose, Confirmed: true, Provenance: Provenance{"test", "synthetic", "startup recall"}, RequestID: label}, nil, "")
+		_, err := w.Write(ctx, WriteInput{Scope: scope, Title: &title, Content: label + strings.Repeat(" detail", 90), Purpose: purpose, Confirmed: true, Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "startup recall"}, RequestID: label}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}

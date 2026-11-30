@@ -8,6 +8,14 @@ five agent tools do not change; this page decides what the owner sees.
 - **Kept**: a confirmed memory. Agents load it at startup.
 - **New**: an unconfirmed memory other than a handoff. Agents do not load it at
   startup until the owner keeps it. Keep confirms it; Discard archives it.
+- **Due for review**: a kept decision or lesson that nobody has reviewed in
+  180 days. It joins New after the new memories, under "Due for review", with
+  Keep, Edit and Discard. Keep marks it reviewed now without a new version;
+  Edit saves a new version, which also counts as a review; Discard archives
+  it. A new, kept or edited memory counts as reviewed when it is saved, and
+  nothing is archived on its own. Preferences and handoffs never come due.
+  This is time since the last review, not use: Grasshopper cannot tell
+  whether an agent used a memory.
 - **Handoff**: one per project, on every device, at most 600 characters.
   Saving a new handoff archives the previous one with a note naming its
   replacement. A handoff without a project keeps one per exact scope.
@@ -15,6 +23,10 @@ five agent tools do not change; this page decides what the owner sees.
   platform scopes still exist and show only when a memory has them.
 - **Who saved it**: "you" for the owner's edits and kept memories the owner
   wrote; otherwise the agent from its provenance.
+- **Outside content**: an agent that read web pages or another MCP server's
+  results before saving sets `provenance.outside_content`. A suggestion's row
+  and its panel say "after reading outside content", and so does each such
+  version in History, because that text could have steered the agent.
 
 ## Layout
 
@@ -73,6 +85,21 @@ Feature: Owner reviews and manages memories
     Then a "New" section lists it with Keep and Discard
     And Keep confirms it, so agents load it at startup
     And Discard archives it, so it appears under Archived as discarded
+
+  Scenario: A suggestion saved after reading outside content says so
+    Given an agent saved a suggestion after a web search
+    When the owner opens New
+    Then its row says "after reading outside content" beside Keep
+    And its panel says "Saved after reading outside content"
+    And after the owner edits it, History keeps that note on the old version
+
+  Scenario: A kept decision comes back for review after 180 days
+    Given a kept decision that nobody has reviewed for 181 days
+    When the owner opens New
+    Then it is listed under "Due for review" with when it was last reviewed
+    And Keep marks it reviewed without a new version, so it leaves New
+    And Edit saves a new version and Discard archives it
+    And a kept preference of the same age is never listed
 
   Scenario: A suggestion that repeats a kept memory is flagged
     Given a kept memory shares most of its words with a new suggestion
@@ -151,7 +178,9 @@ Feature: Owner reviews and manages memories
 ```
 
 Server behavior is covered by `internal/memory/handoff_retention_test.go`,
-`internal/memory/client_tokens_test.go` and
+`internal/memory/client_tokens_test.go`, `internal/memory/review_due_test.go`,
+`internal/memory/outside_content_test.go`,
+`internal/service/visualizer_review_test.go` and
 `internal/service/visualizer_move_test.go` and
 `internal/service/visualizer_create_test.go`. Browser behavior is covered by
 `internal/service/visualizer/app.test.cjs`.

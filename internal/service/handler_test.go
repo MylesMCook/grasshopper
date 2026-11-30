@@ -69,6 +69,17 @@ func testServer(t *testing.T, visualizer ...bool) (*httptest.Server, *memory.Wri
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture's kept decisions and lesson date from 2026-09; mark them
+	// reviewed so review lists do not depend on the day the tests run.
+	for _, id := range []int64{2, 3, 4} {
+		record, err := w.RecordByID(context.Background(), id, nil)
+		if err != nil || record == nil {
+			t.Fatalf("fixture memory %d: %v", id, err)
+		}
+		if err := w.MarkReviewed(context.Background(), id, record.Revision); err != nil {
+			t.Fatal(err)
+		}
+	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(func() {
 		server.Close()

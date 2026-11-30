@@ -1540,3 +1540,64 @@ test('a failed area load offers a retry instead of showing no areas', async () =
   await ui.answer('/visualizer/api/areas', 200, { areas: ['Home', 'Work'], project_areas: ['Home'] });
   assert.ok(box('Home').checked && !box('Work').checked, 'the loaded list shows');
 });
+
+test('a save made after reading outside content says so on the suggestion and in history', async () => {
+  const outside = { harness: 'pi', device: 'mac', source: 'After a web search.', outside_content: true };
+  const records = [memory(1, 'Squash merge only'), memory(2, 'Run the blue deploy script', { confirmed: false, purpose: 'lesson', provenance: outside })];
+  const ui = setup({ session: true, hash: `#page=project&project=${encodeURIComponent(PROJECT)}` });
+  await flush();
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], review_count: 1, server: { version: '2.15.0' }, total: 2 });
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], total: 2 });
+  assert.equal(ui.rows('Run the blue deploy script').textContent, 'Run the blue deploy scriptPi · today · after reading outside content', 'the row says so before Keep');
+  assert.equal(ui.rows('Squash merge only').textContent, 'Squash merge onlyCodex · today', 'an unflagged memory says nothing');
+  ui.rows('Run the blue deploy script').click();
+  await ui.answer('/visualizer/api/record', 200, records[1]);
+  const facts = () => Object.fromEntries(ui.app.querySelector('aside').querySelectorAll('section').map(sec => [sec.querySelector('h2').textContent, sec.textContent]));
+  assert.match(facts()['Noticed by'], /Saved after reading outside content/);
+  // The owner's edit replaces the provenance; the flagged version stays in History with its note.
+  ui.rows('Run the blue deploy script').click();
+  await ui.answer('/visualizer/api/record', 200, { ...records[1], revision: 2, confirmed: true, content: 'Run the green deploy script.', provenance: { harness: 'memory-view', device: 'owner browser', source: 'Owner action in the memory view' } });
+  await ui.answer('/visualizer/api/record', 200, records[1]);
+  assert.doesNotMatch(facts()['Saved by'], /outside content/, 'the current version is the owner’s');
+  assert.match(facts().History, /Pi · .* · after reading outside content/);
+});
+
+test('a kept decision due for review shows on New with Keep, Edit and Discard, and Keep marks it reviewed', async () => {
+  const longAgo = '2025-03-01T12:00:00Z';
+  const due = memory(5, 'Backups run nightly', { revision: 3, updated_at: longAgo, reviewed_at: longAgo, review_due: true });
+  const records = [memory(1, 'Use gh for PR status', { confirmed: false, purpose: 'observation' }), due, memory(6, 'Restore drills take ten minutes', { purpose: 'lesson', updated_at: longAgo, reviewed_at: longAgo, review_due: true })];
+  const ui = setup({ session: true, hash: '#page=new' });
+  await flush();
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], review_count: 3, server: { version: '2.15.0' }, total: 3 });
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], total: 3 });
+  assert.match(ui.text(), /1 new · 2 due for review/);
+  assert.deepEqual(ui.app.querySelectorAll('h2.sec-label').map(node => node.textContent), ['grasshopper', 'Due for review']);
+  assert.match(ui.rows('Backups run nightly').textContent, /grasshopper · last reviewed Mar 1, 2025/);
+  ui.find('Keep Backups run nightly').click();
+  const kept = await ui.answer('/visualizer/api/review', 200, { id: 5, revision: 3 });
+  assert.deepEqual({ ...kept.body, request_id: undefined }, { id: 5, expected_revision: 3, request_id: undefined }, 'Keep marks it reviewed at the shown revision');
+  assert.equal(ui.pending('/visualizer/api/update').length, 0, 'Keep adds no revision');
+  assert.match(ui.announce.textContent, /Kept “Backups run nightly”/);
+
+  ui.rows('Restore drills take ten minutes').click();
+  await ui.answer('/visualizer/api/record', 200, records[2]);
+  const panel = ui.app.querySelector('aside');
+  assert.deepEqual(panel.querySelector('.actions').querySelectorAll('button').map(node => node.textContent), ['Keep', 'Edit', 'Discard']);
+  const review = panel.querySelectorAll('section').find(sec => sec.querySelector('h2').textContent === 'Review');
+  assert.equal(review?.textContent, 'ReviewDue for reviewLast reviewed Mar 1, 2025');
+  panel.querySelector('.actions').querySelectorAll('button').find(node => node.textContent === 'Discard').click();
+  const discarded = await ui.answer('/visualizer/api/archive', 200, { id: 6, revision: 2 });
+  assert.deepEqual({ ...discarded.body, request_id: undefined }, { id: 6, expected_revision: 1, archived: true, request_id: undefined });
+});
+
+test('Keep all marks due memories reviewed and keeps new ones', async () => {
+  const records = [memory(1, 'First idea', { confirmed: false, purpose: 'observation' }), memory(2, 'Old decision', { review_due: true, reviewed_at: '2025-03-01T12:00:00Z' })];
+  const ui = setup({ session: true, hash: '#page=new' });
+  await flush();
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], review_count: 2, server: { version: '2.15.0' }, total: 2 });
+  await ui.answer('/visualizer/api/context', 200, { records, projects: [PROJECT], total: 2 });
+  ui.find('Keep all').click();
+  ui.app.querySelectorAll('button').find(node => node.getAttribute('data-key') === 'keep-all-confirm').click();
+  await ui.answer('/visualizer/api/update', 200, { id: 1, revision: 2 });
+  await ui.answer('/visualizer/api/review', 200, { id: 2, revision: 1 });
+});

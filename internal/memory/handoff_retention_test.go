@@ -16,7 +16,7 @@ func TestNewHandoffRetiresTheEarlierOneInItsScope(t *testing.T) {
 		t.Helper()
 		receipt, err := w.Write(ctx, WriteInput{
 			Scope: Scope{Project: project}, Content: text, Purpose: "handoff",
-			Provenance: Provenance{"codex", "synthetic-mac", "end of session"}, RequestID: request,
+			Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "end of session"}, RequestID: request,
 		}, nil, "")
 		if err != nil {
 			t.Fatal(err)
@@ -61,7 +61,7 @@ func TestRestoringAHandoffKeepsOnePerScope(t *testing.T) {
 	scope := Scope{Project: &project}
 	save := func(text, request string) Receipt {
 		t.Helper()
-		receipt, err := w.Write(ctx, WriteInput{Scope: scope, Content: text, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic-mac", "end of session"}, RequestID: request}, nil, "")
+		receipt, err := w.Write(ctx, WriteInput{Scope: scope, Content: text, Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "end of session"}, RequestID: request}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +70,7 @@ func TestRestoringAHandoffKeepsOnePerScope(t *testing.T) {
 	first := save("First session note.", "restore-1")
 	second := save("Second session note.", "restore-2")
 	older, _ := w.RecordByID(ctx, first.ID, nil)
-	if _, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: first.ID, ExpectedRevision: older.Revision, Archived: false, RequestID: "restore-older", Provenance: Provenance{"memory-view", "owner browser", "restore"}}); err != nil {
+	if _, err := w.Archive(ctx, ArchiveInput{Scope: scope, ID: first.ID, ExpectedRevision: older.Revision, Archived: false, RequestID: "restore-older", Provenance: Provenance{Harness: "memory-view", Device: "owner browser", Source: "restore"}}); err != nil {
 		t.Fatal(err)
 	}
 	restored, _ := w.RecordByID(ctx, first.ID, nil)
@@ -91,7 +91,7 @@ func TestProjectHandoffIgnoresDeviceAndReplacesDeviceHandoffs(t *testing.T) {
 		t.Helper()
 		receipt, err := w.Write(ctx, WriteInput{
 			Scope: Scope{Project: &project, Device: device, Platform: &macos}, Content: text, Purpose: "handoff",
-			Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: request,
+			Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}, RequestID: request,
 		}, nil, "")
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +126,7 @@ func TestHandoffLongerThan600CharactersIsRefused(t *testing.T) {
 	save := func(text, request string) error {
 		_, err := w.Write(ctx, WriteInput{
 			Scope: Scope{Project: &project}, Content: text, Purpose: "handoff",
-			Provenance: Provenance{"codex", "synthetic-mac", "end of session"}, RequestID: request,
+			Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "end of session"}, RequestID: request,
 		}, nil, "")
 		return err
 	}
@@ -140,7 +140,7 @@ func TestHandoffLongerThan600CharactersIsRefused(t *testing.T) {
 	// The limit is for handoffs only.
 	if _, err := w.Write(ctx, WriteInput{
 		Scope: Scope{Project: &project}, Content: strings.Repeat("a", 601), Purpose: "decision",
-		Provenance: Provenance{"codex", "synthetic-mac", "design review"}, RequestID: "long-decision",
+		Provenance: Provenance{Harness: "codex", Device: "synthetic-mac", Source: "design review"}, RequestID: "long-decision",
 	}, nil, ""); err != nil {
 		t.Fatalf("a long decision should still save: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestRestoringADeviceHandoffKeepsTheProjectHandoff(t *testing.T) {
 	deviceScope := Scope{Project: &project, Device: &mac}
 	save := func(text, request string) Receipt {
 		t.Helper()
-		receipt, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: text, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: request}, nil, "")
+		receipt, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: text, Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}, RequestID: request}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestRestoringADeviceHandoffKeepsTheProjectHandoff(t *testing.T) {
 		t.Fatal("setup: the project handoff should retire the device handoff")
 	}
 
-	if _, err := w.Archive(ctx, ArchiveInput{Scope: deviceScope, ID: old.ID, ExpectedRevision: retired.Revision, Archived: false, RequestID: "restore-device", Provenance: Provenance{"memory-view", "owner browser", "restore"}}); err != nil {
+	if _, err := w.Archive(ctx, ArchiveInput{Scope: deviceScope, ID: old.ID, ExpectedRevision: retired.Revision, Archived: false, RequestID: "restore-device", Provenance: Provenance{Harness: "memory-view", Device: "owner browser", Source: "restore"}}); err != nil {
 		t.Fatal(err)
 	}
 	projectWide, _ := w.RecordByID(ctx, current.ID, nil)
@@ -204,13 +204,13 @@ func TestMovingADeviceHandoffToItsProjectArchivesTheSourceOnce(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	project, mac := "id:move-up", "synthetic-mac"
-	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "move-up-1"}, nil, "")
+	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}, RequestID: "move-up-1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	plantScope(t, w, saved.ID, Scope{Project: &project, Device: &mac})
 
-	moved, err := w.Move(ctx, MoveInput{ID: saved.ID, ExpectedRevision: saved.Revision, Project: &project, RequestID: "move-up", Provenance: Provenance{"memory-view", "owner browser", "move"}}, nil, "")
+	moved, err := w.Move(ctx, MoveInput{ID: saved.ID, ExpectedRevision: saved.Revision, Project: &project, RequestID: "move-up", Provenance: Provenance{Harness: "memory-view", Device: "owner browser", Source: "move"}}, nil, "")
 	if err != nil {
 		t.Fatalf("moving a device handoff to its project failed: %v", err)
 	}
@@ -232,13 +232,13 @@ func TestCorrectingADeviceHandoffByKeyKeepsItsScope(t *testing.T) {
 	ctx := context.Background()
 	project, mac, key := "id:key-fix", "synthetic-mac", "release-handoff"
 	deviceScope := Scope{Project: &project, Device: &mac}
-	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Key: &key, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "key-fix-1"}, nil, "")
+	saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Key: &key, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}, RequestID: "key-fix-1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	plantScope(t, w, saved.ID, deviceScope)
 
-	fixed, err := w.Write(ctx, WriteInput{Scope: deviceScope, Key: &key, ExpectedRevision: &saved.Revision, Content: "Mac: parser done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "correction"}, RequestID: "key-fix-2"}, nil, "")
+	fixed, err := w.Write(ctx, WriteInput{Scope: deviceScope, Key: &key, ExpectedRevision: &saved.Revision, Content: "Mac: parser done.", Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "correction"}, RequestID: "key-fix-2"}, nil, "")
 	if err != nil {
 		t.Fatalf("correction by key of a device handoff failed: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestRetryOfAnEarlierReleasesHandoffReplays(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	project, mac := "id:retry", "synthetic-mac"
-	input := WriteInput{Scope: Scope{Project: &project, Device: &mac}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "end of session"}, RequestID: "retry-1"}
+	input := WriteInput{Scope: Scope{Project: &project, Device: &mac}, Content: "Mac: parser half done.", Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}, RequestID: "retry-1"}
 	saved, err := w.Write(ctx, input, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func TestHandoffLimitAppliesOnlyToNewText(t *testing.T) {
 	long := strings.Repeat("a", 601)
 	plant := func(request string) Receipt {
 		t.Helper()
-		saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "decision", Provenance: Provenance{"codex", "synthetic", "before the limit"}, RequestID: request}, nil, "")
+		saved, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "decision", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "before the limit"}, RequestID: request}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +297,7 @@ func TestHandoffLimitAppliesOnlyToNewText(t *testing.T) {
 	}
 
 	old := plant("limit-old")
-	retry := WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "before the limit"}, RequestID: "limit-old"}
+	retry := WriteInput{Scope: Scope{Project: &project}, Content: long, Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "before the limit"}, RequestID: "limit-old"}
 	fingerprint, err := digest(retry)
 	if err != nil {
 		t.Fatal(err)
@@ -309,17 +309,17 @@ func TestHandoffLimitAppliesOnlyToNewText(t *testing.T) {
 		t.Fatalf("retry of an overlong handoff saved before the limit did not replay: %+v %v", again, err)
 	}
 
-	if _, err := w.Move(ctx, MoveInput{ID: old.ID, ExpectedRevision: old.Revision, Project: &other, RequestID: "limit-move", Provenance: Provenance{"memory-view", "owner browser", "move"}}, nil, ""); err == nil || !strings.Contains(err.Error(), "600") {
+	if _, err := w.Move(ctx, MoveInput{ID: old.ID, ExpectedRevision: old.Revision, Project: &other, RequestID: "limit-move", Provenance: Provenance{Harness: "memory-view", Device: "owner browser", Source: "move"}}, nil, ""); err == nil || !strings.Contains(err.Error(), "600") {
 		t.Fatalf("move saved a new overlong handoff: %v", err)
 	}
 
 	short := "Short now."
-	fixed, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &old.Revision, Content: short, Purpose: "handoff", Provenance: Provenance{"codex", "synthetic", "shortened"}, RequestID: "limit-short"}, nil, "")
+	fixed, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &old.Revision, Content: short, Purpose: "handoff", Provenance: Provenance{Harness: "codex", Device: "synthetic", Source: "shortened"}, RequestID: "limit-short"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	first := int64(1)
-	restored, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &fixed.Revision, RestoreRevision: &first, Purpose: "handoff", Provenance: Provenance{"memory-view", "owner browser", "restore"}, RequestID: "limit-restore"}, nil, "")
+	restored, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, ID: &old.ID, ExpectedRevision: &fixed.Revision, RestoreRevision: &first, Purpose: "handoff", Provenance: Provenance{Harness: "memory-view", Device: "owner browser", Source: "restore"}, RequestID: "limit-restore"}, nil, "")
 	if err != nil {
 		t.Fatalf("restoring an overlong historical handoff failed: %v", err)
 	}
@@ -338,7 +338,7 @@ func TestSessionScopeReachesItsProjectWideHandoff(t *testing.T) {
 	ctx := context.Background()
 	project, otherProject, mac, macos, key := "id:session", "id:elsewhere", "synthetic-mac", "macos", "session-handoff"
 	session := Scope{Project: &project, Device: &mac, Platform: &macos}
-	by := Provenance{"codex", "synthetic", "end of session"}
+	by := Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}
 	saved, err := w.Write(ctx, WriteInput{Scope: session, Key: &key, Content: "Parser half done.", Purpose: "handoff", Provenance: by, RequestID: "session-1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -397,7 +397,7 @@ func TestProjectHandoffRetiresAHandoffStoredInAnotherKeyOrder(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	project := "id:key-order"
-	by := Provenance{"codex", "synthetic", "end of session"}
+	by := Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}
 	old, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Old note.", Purpose: "handoff", Provenance: by, RequestID: "order-1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +420,7 @@ func TestProjectHandoffIgnoresARowWhoseScopeIsNotJSON(t *testing.T) {
 	w := fixtureWriter(t)
 	ctx := context.Background()
 	project := "id:not-json"
-	by := Provenance{"codex", "synthetic", "end of session"}
+	by := Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}
 	odd, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Odd row.", Purpose: "handoff", Provenance: by, RequestID: "odd-1"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -434,5 +434,51 @@ func TestProjectHandoffIgnoresARowWhoseScopeIsNotJSON(t *testing.T) {
 	var archived bool
 	if err := w.db.QueryRow("SELECT archived FROM chunks WHERE id=?", odd.ID).Scan(&archived); err != nil || archived {
 		t.Fatalf("non-JSON row was changed: archived=%v %v", archived, err)
+	}
+}
+
+// A correction that reaches a project-wide handoff through the session-scope
+// fallback must stay a handoff: the fallback exists so agents can fix their
+// own handoff, not to turn it into a decision or other memory.
+func TestSessionScopeFallbackKeepsAHandoffAHandoff(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project, mac := "id:session-purpose", "synthetic-mac"
+	session := Scope{Project: &project, Device: &mac}
+	by := Provenance{Harness: "codex", Device: "synthetic", Source: "end of session"}
+	saved, err := w.Write(ctx, WriteInput{Scope: session, Content: "Parser half done.", Purpose: "handoff", Provenance: by, RequestID: "purpose-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"decision", "preference", "lesson", "observation"} {
+		_, err := w.Write(ctx, WriteInput{Scope: session, ID: &saved.ID, ExpectedRevision: &saved.Revision, Content: "Use SQLite.", Purpose: purpose,
+			Confirmed: true, Provenance: by, RequestID: "purpose-" + purpose}, nil, "")
+		if err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+			t.Fatalf("a session-scope correction turned a handoff into a %s: %v", purpose, err)
+		}
+	}
+	if record, _ := w.RecordByID(ctx, saved.ID, nil); record.Purpose != "handoff" || record.Revision != saved.Revision {
+		t.Fatalf("the handoff changed: %+v", record)
+	}
+	// Staying a handoff still works, and the exact scope may still change purpose.
+	if _, err := w.Write(ctx, WriteInput{Scope: session, ID: &saved.ID, ExpectedRevision: &saved.Revision, Content: "Parser done.", Purpose: "handoff",
+		Provenance: by, RequestID: "purpose-handoff"}, nil, ""); err != nil {
+		t.Fatalf("a handoff correction through the fallback must still work: %v", err)
+	}
+	// Nor can it restore an earlier revision that was not a handoff.
+	wide := Scope{Project: &project}
+	note, err := w.Write(ctx, WriteInput{Scope: wide, Content: "Use SQLite.", Purpose: "decision", Confirmed: true, Provenance: by, RequestID: "purpose-note"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asHandoff, err := w.Write(ctx, WriteInput{Scope: wide, ID: &note.ID, ExpectedRevision: &note.Revision, Content: "Parser done; tests next.", Purpose: "handoff",
+		Confirmed: true, Provenance: by, RequestID: "purpose-as-handoff"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := int64(1)
+	if _, err := w.Write(ctx, WriteInput{Scope: session, ID: &note.ID, ExpectedRevision: &asHandoff.Revision, RestoreRevision: &first, Purpose: "handoff",
+		Confirmed: true, Provenance: by, RequestID: "purpose-restore"}, nil, ""); err == nil || !strings.Contains(err.Error(), "memory_not_found") {
+		t.Fatalf("a session-scope restore brought back a decision: %v", err)
 	}
 }

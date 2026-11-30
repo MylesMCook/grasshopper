@@ -21,7 +21,7 @@ func TestCreateEmptyMemoryDatabase(t *testing.T) {
 	}
 	key := "answer-style"
 	input := WriteInput{Scope: Scope{}, Content: "Use a short answer with a source.", Purpose: "preference", Confirmed: true,
-		Provenance: Provenance{"codex", "test-mac", "synthetic first-run test"}, RequestID: "fresh-write", Key: &key}
+		Provenance: Provenance{Harness: "codex", Device: "test-mac", Source: "synthetic first-run test"}, RequestID: "fresh-write", Key: &key}
 	receipt, err := w.Write(context.Background(), input, []float32{1, 0}, "test-model")
 	if err != nil || receipt.ID != 1 || receipt.Revision != 1 {
 		t.Fatalf("fresh write: %+v %v", receipt, err)

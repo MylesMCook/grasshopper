@@ -1,5 +1,9 @@
 # Grasshopper for Pi
 
+## [Unreleased]
+
+- After a session uses web search, fetch or another MCP server, its Grasshopper saves are marked as made after reading outside content, so the memory view can say so before you keep them.
+
 ## [2.14.0]
 
 - Install with `pi install git:github.com/MylesMCook/grasshopper`.

@@ -88,6 +88,9 @@ func visualizerSearch(backend Backend, embedQuery func(context.Context, string) 
 		if err == nil {
 			titles, err = omittedTitles(r.Context(), backend.Store, page)
 		}
+		if err == nil {
+			err = backend.Store.AttachReviews(r.Context(), page.Records)
+		}
 		if err != nil {
 			if strings.HasPrefix(err.Error(), "invalid") {
 				http.Error(w, "invalid search filters", http.StatusBadRequest)
@@ -132,6 +135,10 @@ func visualizerRecord(store *memory.Writer) http.HandlerFunc {
 		}
 		facets := []memory.Record{*record}
 		if err := store.AttachFacets(r.Context(), facets); err != nil {
+			http.Error(w, "record unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := store.AttachReviews(r.Context(), facets); err != nil {
 			http.Error(w, "record unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -235,6 +242,9 @@ func visualizerContext(store *memory.Writer, version, model string) http.Handler
 		}
 		if err == nil {
 			err = store.AttachFacets(r.Context(), page.Records)
+		}
+		if err == nil {
+			err = store.AttachReviews(r.Context(), page.Records)
 		}
 		if err == nil {
 			page.Areas, err = store.Areas(r.Context())
@@ -532,6 +542,37 @@ func visualizerArchive(store *memory.Writer, audit *auditLog) http.HandlerFunc {
 			audit.event("owner_write", r, auditFields{action: action, id: receipt.ID, revision: receipt.Revision, requestID: input.RequestID})
 		}
 		ownerWriteResult(w, r, store, input.ID, receipt, err)
+	}
+}
+
+// visualizerReview is the owner's Keep on a kept decision or lesson that came
+// due for review. It marks the memory reviewed at the revision the owner saw
+// without adding a revision; repeating it only moves the review time.
+func visualizerReview(store *memory.Writer, audit *auditLog) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			ID               int64  `json:"id"`
+			ExpectedRevision int64  `json:"expected_revision"`
+			RequestID        string `json:"request_id"`
+		}
+		if !decodeVisualizerRead(w, r, &input) {
+			return
+		}
+		if input.ID < 1 || input.ExpectedRevision < 1 {
+			http.Error(w, "invalid review request", http.StatusBadRequest)
+			return
+		}
+		err := store.MarkReviewed(r.Context(), input.ID, input.ExpectedRevision)
+		switch {
+		case err == nil:
+			audit.event("owner_write", r, auditFields{action: "review", id: input.ID, revision: input.ExpectedRevision, requestID: input.RequestID})
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(memory.Receipt{ID: input.ID, Revision: input.ExpectedRevision})
+		case strings.HasPrefix(err.Error(), "not_reviewable"):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		default:
+			ownerWriteResult(w, r, store, input.ID, memory.Receipt{}, err)
+		}
 	}
 }
 

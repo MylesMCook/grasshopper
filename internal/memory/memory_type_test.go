@@ -13,7 +13,7 @@ func TestWriteRejectsUnknownMemoryTypeWithAcceptedValues(t *testing.T) {
 	wrong := "preference"
 	_, err := w.Write(context.Background(), WriteInput{
 		Scope: Scope{}, Content: "Synthetic preference.", MemoryType: &wrong, Purpose: "preference", Confirmed: true,
-		Provenance: Provenance{"test", "synthetic", "memory type test"}, RequestID: "wrong-memory-type",
+		Provenance: Provenance{Harness: "test", Device: "synthetic", Source: "memory type test"}, RequestID: "wrong-memory-type",
 	}, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "knowledge, identity, episode or procedure") || !strings.Contains(err.Error(), "go in purpose") {
 		t.Fatalf("unhelpful memory_type error: %v", err)

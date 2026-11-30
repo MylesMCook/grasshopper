@@ -20,7 +20,7 @@ func TestBrowseScopeKeysFollowStoredScopesNotTheirCombinations(t *testing.T) {
 		project, device := fmt.Sprintf("id:project-%d", index), fmt.Sprintf("device-%d", index)
 		title := fmt.Sprintf("Scoped %d", index)
 		_, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project, Device: &device}, Title: &title, Content: "Scoped " + title, Purpose: "decision", Confirmed: true,
-			Provenance: Provenance{"test", "test", "scope enumeration"}, RequestID: fmt.Sprintf("scope-%d", index)}, nil, "")
+			Provenance: Provenance{Harness: "test", Device: "test", Source: "scope enumeration"}, RequestID: fmt.Sprintf("scope-%d", index)}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
