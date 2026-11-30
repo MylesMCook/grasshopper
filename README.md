@@ -34,8 +34,11 @@ to `http://127.0.0.1:8106`, public access off) and restart with:
 ./bin/grasshopper-server --quickstart --allowed-proxy-host your-server.tailnet.ts.net:443
 ```
 
-[Operations](docs/operations.md) covers running it as a service, unsigned
-archives, building from source and token recovery.
+To move to a new address, list both, separated by a comma, until every client
+has moved, then drop the old one.
+
+[Operations](docs/operations.md) covers running it as a service, moving to a
+new address, unsigned archives, building from source and token recovery.
 
 ## Connect an agent
 
