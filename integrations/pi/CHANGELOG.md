@@ -1,5 +1,9 @@
 # Grasshopper for Pi
 
+## [2.16.0]
+
+- No changes for Pi; the package version follows the Grasshopper release.
+
 ## [2.15.0]
 
 - After a session uses web search, fetch or another MCP server, its Grasshopper saves are marked as made after reading outside content, so the memory view can say so before you keep them.
