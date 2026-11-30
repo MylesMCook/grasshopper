@@ -6,6 +6,36 @@ has never been verified. Per-release detail lives in each
 history (the full log up to 2.8.5 is in
 [the 2.8.5 tree](https://github.com/MylesMCook/grasshopper/blob/v2.8.5/docs/memory-acceptance.md)).
 
+## 2.16.1 rehearsal (November 30)
+
+On macOS, with a synthetic database and a temporary launchd job, plist and
+folders: all seven archives built with `grasshopper-bundle` as the release
+workflow does (Linux and Windows cross-compiled with `zig cc`; their runtime
+and model files match the published 2.16.0 archives). The published 2.16.0
+server's `upgrade --to 2.16.1` used the locally built archive, backed up and
+verified the database and switched; all 14 memories and 17 revisions written
+on 2.16.0 read back identical, and the review grant held. On 2.16.1, with a
+device's eight requests held open, its ninth waited 10 seconds and got 429
+with `Retry-After: 1`, logged once as `throttled`; meanwhile another device's
+`context` answered in 2 to 3 ms and owner sign-in returned 204 at once. The
+2.16.1 bridge, behind the same held slots, waited out the 429, resent the
+`store` with the same request ID and saved it once; the 2.16.0 bridge gave
+up after 5 seconds with "unavailable" and still served context once the
+slots were free. Revoking a device gave 401 on its next MCP and `/connection`
+request, and turning review off or on applied to the next owner-API request.
+The incident's burst (1,600 `context` plus suggestions reads, 3,200 calls)
+from one device ran in 2.4 to 3.9 seconds with 8 or 128 in flight, with no
+429s, while another device's `context` stayed under 25 ms. After `upgrade
+--rollback`, 2.16.0 served the same database (reads, earlier revision,
+search, review client, a new write searchable at once); rolling forward kept
+every record. A `grasshopper-backup` restored to a separate path matched
+(quick_check and integrity_check ok, 18 records, 21 revisions, same IDs,
+revisions and content digests), and a 2.16.1 server on the copy served a
+known memory and an earlier revision.
+
+Not verified: the Linux and Windows server archives beyond building them,
+the live upgrade, and clients behind the private HTTPS proxy.
+
 ## 2.16.0 rehearsal (November 30)
 
 On macOS, with a synthetic database and a temporary launchd job, plist and
