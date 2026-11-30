@@ -58,7 +58,7 @@ func NewRemote(config Config) (*Remote, error) {
 	}
 	return &Remote{
 		endpoint: endpoint.String(), token: token, protocol: "2025-03-26",
-		// An attempt may wait up to ten seconds for a turn on a busy server
+		// An attempt may wait up to six seconds for a turn on a busy server
 		// before it is served or refused; callers bound the whole call.
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil

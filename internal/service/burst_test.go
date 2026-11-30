@@ -154,11 +154,11 @@ func TestASharedConnectionWaitsOutStalledSearches(t *testing.T) {
 	}
 	release := make(chan struct{})
 	defer close(release)
-	const inference = 3 * time.Second
+	const inference = 5 * time.Second // the default
 	h := newBurstHarness(t, stalledEmbedder{release}, inference, nil)
 	wait := h.hold(bearerInFlight, burstToken, "/mcp", burstSearch)
 	response, elapsed := h.post(burstToken, "/mcp", burstContext)
-	if response == nil || response.StatusCode != http.StatusOK || elapsed > inference+2*time.Second {
+	if response == nil || response.StatusCode != http.StatusOK || elapsed >= bearerWait {
 		t.Fatalf("a sibling agent's context call was refused or slow: %s after %v", statusOf(response), elapsed)
 	}
 	wait()

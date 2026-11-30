@@ -15,11 +15,13 @@ import (
 // connection; without a cap, one client fanning out hundreds of calls queues
 // ahead of every other device. A request over the cap waits up to bearerWait
 // for a slot, then gets 429 with Retry-After. The wait outlasts the model's
-// inference timeout (5 s by default), so a quick call queued behind searches
-// waiting on the model is served rather than refused. Tests shorten the wait.
+// inference timeout (5 s by default, including the wait for the model), so a
+// quick call queued behind searches waiting on the model is served rather
+// than refused, yet leaves a client's 15 s attempt room to finish a write
+// after waiting. Tests shorten the wait.
 var (
 	bearerInFlight = 8
-	bearerWait     = 10 * time.Second
+	bearerWait     = 6 * time.Second
 )
 
 // bearerSlots counts open requests per bearer, keyed by the credential's

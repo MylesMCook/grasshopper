@@ -11,6 +11,11 @@ import (
 // only limits staleness if another process changes the token tables.
 const tokenCacheTTL = 30 * time.Second
 
+// tokenLookupDone, when set, runs after a token lookup's query and before its
+// answer is cached. Tests set it to commit a change in that window; it is
+// always nil in the product.
+var tokenLookupDone func()
+
 // tokenCache remembers active device tokens by SHA-256 digest, never raw,
 // with their device and, once looked up, their review grant. Unknown and
 // revoked tokens are not remembered, so they always reach the database.
@@ -18,11 +23,6 @@ const tokenCacheTTL = 30 * time.Second
 // the generation before returning; a lookup that began before then cannot
 // store its result, so the change applies to the device's very next request.
 // A nil cache, as in read-only tools, remembers nothing.
-// tokenLookupDone, when set, runs after a token lookup's query and before its
-// answer is cached. Tests set it to commit a change in that window; it is
-// always nil in the product.
-var tokenLookupDone func()
-
 type tokenCache struct {
 	mu      sync.Mutex
 	gen     uint64

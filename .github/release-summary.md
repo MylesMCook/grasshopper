@@ -5,7 +5,7 @@ from answering your other agents.
 
 - Each connection can have up to eight requests running at once. Every agent
   on a machine shares that machine's connection, so the limit covers all of
-  them together. Extra requests wait up to ten seconds for a turn, then are
+  them together. Extra requests wait up to six seconds for a turn, then are
   asked to retry a second later.
 - When the server asks it to retry, the client waits and sends the request
   once more, then reports "busy, retry shortly" instead of "unavailable".

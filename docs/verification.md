@@ -15,8 +15,8 @@ and model files match the published 2.16.0 archives). The published 2.16.0
 server's `upgrade --to 2.16.1` used the locally built archive, backed up and
 verified the database and switched; all 14 memories and 17 revisions written
 on 2.16.0 read back identical, and the review grant held. On 2.16.1, with a
-device's eight requests held open, its ninth waited 10 seconds and got 429
-with `Retry-After: 1`, logged once as `throttled`; meanwhile another device's
+device's eight requests held open, its ninth waited 10 seconds (the
+rehearsed build's wait; 2.16.1 ships with 6) and got 429 with `Retry-After: 1`, logged once as `throttled`; meanwhile another device's
 `context` answered in 2 to 3 ms and owner sign-in returned 204 at once. The
 2.16.1 bridge, behind the same held slots, waited out the 429, resent the
 `store` with the same request ID and saved it once; the 2.16.0 bridge gave

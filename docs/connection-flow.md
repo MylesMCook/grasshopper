@@ -189,7 +189,7 @@ send `Cache-Control: no-store`. Errors are plain text with the status shown.
 One credential can have at most eight MCP and memory-API requests open at
 once, counted together. The limit is per connection, not per agent: every
 agent on a machine shares that machine's connection, so a review client
-pairs on its own. A ninth request waits up to ten seconds for a slot, then
+pairs on its own. A ninth request waits up to six seconds for a slot, then
 gets 429 with `Retry-After: 1`; wait that long and send it again. Keep at
 most eight requests in flight so other agents are answered during a long
 listing. Signing in at `/visualizer/api/session` is never limited this way.
