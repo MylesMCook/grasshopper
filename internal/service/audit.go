@@ -84,7 +84,7 @@ func (audit *auditLog) event(name string, r *http.Request, fields auditFields) {
 	if fields.status > 0 {
 		attrs = append(attrs, "status", fields.status)
 	}
-	if name == "auth_failed" || name == "server_error" {
+	if name == "auth_failed" || name == "server_error" || name == "throttled" {
 		key := name + ":" + auditRoute(r) + ":" + auditPeer(r)
 		now := audit.now()
 		audit.mu.Lock()
@@ -155,6 +155,9 @@ func (audit *auditLog) wrap(next http.Handler) http.Handler {
 		next.ServeHTTP(response, r)
 		if (response.status == 401 || response.status == 403 || (response.status == 429 && r.URL.Path == "/visualizer/api/session")) && r.URL.Path != "/pair/poll" {
 			audit.event("auth_failed", r, auditFields{status: response.status})
+		}
+		if response.status == 429 && r.URL.Path != "/visualizer/api/session" {
+			audit.event("throttled", r, auditFields{status: response.status})
 		}
 		if response.status >= 500 {
 			audit.event("server_error", r, auditFields{status: response.status})

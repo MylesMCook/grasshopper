@@ -1,14 +1,11 @@
-Grasshopper 2.16.0
+Grasshopper 2.16.1
 
-An app you use to review memory, such as pub, can now work on your memory
-directly once you allow it.
+One agent or app sending many requests at once no longer keeps the server
+from answering your other agents.
 
-- Pair the app like any agent, then turn on review for it in the memory view's
-  Agents page. It can then list, search, keep, edit, move and archive your
-  memories with its own connection, as the memory view does.
-- Changes it makes count as yours (the memory view shows "you, in pub"), and
-  the audit log names the app. Export, pairing and device management stay
-  with you.
-- Turning review off or disconnecting the app ends its access on its next
-  request; pairing it again starts without review.
-- Agents can no longer save memories that look like yours.
+- Each connection can have up to four requests running at once. Extra ones
+  wait briefly, then are asked to retry a second later. Agents that send one
+  request at a time are unaffected.
+- Connecting and the connection check no longer wait behind a busy server.
+  Disconnecting an app or turning off its review still applies to its next
+  request.

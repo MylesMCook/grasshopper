@@ -180,7 +180,7 @@ func openWritableFile(path string) (*Reader, error) {
 		db.Close()
 		return nil, fmt.Errorf("database quick_check failed: %s", check)
 	}
-	return &Reader{db}, nil
+	return &Reader{db: db, tokens: &tokenCache{}}, nil
 }
 
 func validateProvenance(p Provenance) error {

@@ -608,7 +608,8 @@ func NewHandler(backend Backend, token string) (http.Handler, error) {
 		}
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
-	return audit.wrap(handler), nil
+	limits := &bearerSlots{keys: map[[sha256.Size]byte]*bearerSlot{}}
+	return audit.wrap(limits.limit(handler)), nil
 }
 
 // reviewRoutes are the owner routes a review grant opens: reading every
