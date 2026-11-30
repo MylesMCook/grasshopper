@@ -389,3 +389,50 @@ func TestSessionScopeReachesItsProjectWideHandoff(t *testing.T) {
 		t.Fatalf("correction reached a project-wide decision through a device scope: %v", err)
 	}
 }
+
+// Retirement finds an earlier project handoff by the values in its scope, so
+// one stored with the same values in another key order is retired too rather
+// than failing the new save.
+func TestProjectHandoffRetiresAHandoffStoredInAnotherKeyOrder(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project := "id:key-order"
+	by := Provenance{"codex", "synthetic", "end of session"}
+	old, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Old note.", Purpose: "handoff", Provenance: by, RequestID: "order-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(`UPDATE chunks SET memory_scope='{"device":"synthetic-mac","project":"id:key-order"}' WHERE id=?`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "New note.", Purpose: "handoff", Provenance: by, RequestID: "order-2"}, nil, ""); err != nil {
+		t.Fatalf("new handoff failed on a reordered scope: %v", err)
+	}
+	var archived bool
+	if err := w.db.QueryRow("SELECT archived FROM chunks WHERE id=?", old.ID).Scan(&archived); err != nil || !archived {
+		t.Fatalf("handoff stored in another key order stayed active: archived=%v %v", archived, err)
+	}
+}
+
+// A row whose scope is not JSON cannot break every project handoff save; it
+// is left as it is.
+func TestProjectHandoffIgnoresARowWhoseScopeIsNotJSON(t *testing.T) {
+	w := fixtureWriter(t)
+	ctx := context.Background()
+	project := "id:not-json"
+	by := Provenance{"codex", "synthetic", "end of session"}
+	odd, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Odd row.", Purpose: "handoff", Provenance: by, RequestID: "odd-1"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(`UPDATE chunks SET memory_scope='not json' WHERE id=?`, odd.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(ctx, WriteInput{Scope: Scope{Project: &project}, Content: "Project note.", Purpose: "handoff", Provenance: by, RequestID: "odd-2"}, nil, ""); err != nil {
+		t.Fatalf("a non-JSON scope row broke the project handoff save: %v", err)
+	}
+	var archived bool
+	if err := w.db.QueryRow("SELECT archived FROM chunks WHERE id=?", odd.ID).Scan(&archived); err != nil || archived {
+		t.Fatalf("non-JSON row was changed: archived=%v %v", archived, err)
+	}
+}

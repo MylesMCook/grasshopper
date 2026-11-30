@@ -655,24 +655,22 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 	if scope.Device == nil && scope.Platform == nil {
 		project = scope.Project
 	}
+	// A scope that is not JSON (legacy or damaged) never matches a project, and
+	// CASE keeps json_extract from failing on it whatever order SQLite
+	// evaluates the predicates in.
 	rows, err := tx.QueryContext(ctx, `SELECT id,memory_scope FROM chunks WHERE kind='memory' AND archived=0 AND purpose='handoff' AND id NOT IN (?,?)
- AND (memory_scope=? OR (? IS NOT NULL AND memory_scope<>'legacy' AND json_extract(memory_scope,'$.project')=?))`, replacement, keep, scopeKey, project, project)
+ AND (memory_scope=? OR (? IS NOT NULL AND json_extract(CASE WHEN json_valid(memory_scope) THEN memory_scope ELSE '{}' END,'$.project')=?))`, replacement, keep, scopeKey, project, project)
 	if err != nil {
 		return err
 	}
 	type stored struct {
-		id    int64
-		scope Scope
+		id  int64
+		raw string
 	}
 	var olds []stored
 	for rows.Next() {
 		var old stored
-		var raw string
-		if err := rows.Scan(&old.id, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := json.Unmarshal([]byte(raw), &old.scope); err != nil {
+		if err := rows.Scan(&old.id, &old.raw); err != nil {
 			rows.Close()
 			return err
 		}
@@ -681,6 +679,15 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 	if err := rows.Close(); err != nil {
 		return err
 	}
+	// Reload each candidate by ID in its stored scope text, which may order
+	// keys differently from Scope.Key; skip one that is no longer there.
+	reload := func(old stored) (*Record, error) {
+		record, err := scanRecord(tx.QueryRowContext(ctx, "SELECT "+recordColumns+" FROM chunks WHERE id=? AND kind='memory' AND memory_scope=?", old.id, old.raw))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return &record, err
+	}
 	provenanceJSON, err := canonicalJSON(Provenance{Harness: by.Harness, Device: by.Device, Source: fmt.Sprintf("Replaced by handoff %d", replacement)})
 	if err != nil {
 		return err
@@ -688,12 +695,12 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.999999-07:00")
 	for _, stored := range olds {
 		id := stored.id
-		old, err := getInTx(ctx, tx, stored.scope, id, nil)
+		old, err := reload(stored)
 		if err != nil {
 			return err
 		}
 		if old == nil {
-			return errors.New("memory_not_found")
+			continue
 		}
 		if err := snapshot(ctx, tx, *old); err != nil {
 			return err
@@ -701,7 +708,7 @@ func retireHandoffs(ctx context.Context, tx *sql.Tx, scope Scope, scopeKey strin
 		if _, err := tx.ExecContext(ctx, "UPDATE chunks SET archived=1,revision=revision+1,updated_at=?,provenance=? WHERE id=? AND revision=?", now, string(provenanceJSON), id, old.Revision); err != nil {
 			return err
 		}
-		current, err := getInTx(ctx, tx, stored.scope, id, nil)
+		current, err := reload(stored)
 		if err != nil {
 			return err
 		}
