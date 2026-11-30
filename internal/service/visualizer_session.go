@@ -17,9 +17,11 @@ import (
 const visualizerCookieName = "grasshopper_view"
 const visualizerSessionLifetime = 7 * 24 * time.Hour
 
-func visualizerOrigin(r *http.Request, allowedProxyHost string) string {
+// visualizerOrigin is the only browser Origin trusted for r: https on the
+// listed proxy Host the request arrived on, otherwise http on its local Host.
+func visualizerOrigin(r *http.Request, allowedProxyHosts []string) string {
 	scheme := "http"
-	if proxyHostMatches(r.Host, allowedProxyHost) {
+	if proxyHostsMatch(r.Host, allowedProxyHosts) {
 		scheme = "https"
 	}
 	return canonicalHTTPSOrigin(scheme + "://" + r.Host)
@@ -68,11 +70,11 @@ func visualizerCookie(value string, secure bool, age int) *http.Cookie {
 	}
 }
 
-func (sessions *ownerSessions) serve(w http.ResponseWriter, r *http.Request, key []byte, bearerValid bool, allowedProxyHost string) {
+func (sessions *ownerSessions) serve(w http.ResponseWriter, r *http.Request, key []byte, bearerValid bool, allowedProxyHosts []string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	secure := proxyHostMatches(r.Host, allowedProxyHost)
-	if origin := r.Header.Get("Origin"); origin != "" && !originsMatch(origin, visualizerOrigin(r, allowedProxyHost)) {
+	secure := proxyHostsMatch(r.Host, allowedProxyHosts)
+	if origin := r.Header.Get("Origin"); origin != "" && !originsMatch(origin, visualizerOrigin(r, allowedProxyHosts)) {
 		http.Error(w, "invalid Origin header", http.StatusForbidden)
 		return
 	}
@@ -87,7 +89,7 @@ func (sessions *ownerSessions) serve(w http.ResponseWriter, r *http.Request, key
 			_, _ = w.Write([]byte("{\"connected\":false}\n"))
 		}
 	case http.MethodPost:
-		if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, allowedProxyHost)) {
+		if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, allowedProxyHosts)) {
 			http.Error(w, "invalid Origin header", http.StatusForbidden)
 			return
 		}
@@ -114,7 +116,7 @@ func (sessions *ownerSessions) serve(w http.ResponseWriter, r *http.Request, key
 		http.SetCookie(w, visualizerCookie(value, secure, int(visualizerSessionLifetime.Seconds())))
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodDelete:
-		if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, allowedProxyHost)) {
+		if !originsMatch(r.Header.Get("Origin"), visualizerOrigin(r, allowedProxyHosts)) {
 			http.Error(w, "invalid Origin header", http.StatusForbidden)
 			return
 		}

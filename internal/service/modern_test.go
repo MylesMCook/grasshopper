@@ -118,7 +118,7 @@ func TestMCPThroughPrivateHTTPSProxyHost(t *testing.T) {
 	fixtureServer, store := testServer(t)
 	fixtureServer.Close()
 	const proxyHost = "memory.example.test:443"
-	handler, err := NewHandler(Backend{Store: store, AllowedProxyHost: proxyHost}, testToken)
+	handler, err := NewHandler(Backend{Store: store, AllowedProxyHosts: []string{proxyHost}}, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestMCPThroughPrivateHTTPSProxyHost(t *testing.T) {
 func TestRejectMalformedProxyHost(t *testing.T) {
 	_, store := testServer(t)
 	for _, host := range []string{"https://example.com:8456", "example.com", "example.com:0", "example.com:99999", "example.com:8456/path", "example\n.com:8456"} {
-		if _, err := NewHandler(Backend{Store: store, AllowedProxyHost: host}, testToken); err == nil {
+		if _, err := NewHandler(Backend{Store: store, AllowedProxyHosts: []string{host}}, testToken); err == nil {
 			t.Fatalf("accepted invalid proxy Host %q", host)
 		}
 	}

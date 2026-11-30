@@ -133,6 +133,32 @@ func TestQuickstartAllowsPrivateProxyFlagBeforeBundleValidation(t *testing.T) {
 	}
 }
 
+func TestSeveralProxyHostsReachBundleValidation(t *testing.T) {
+	oldFlags, oldArgs := flag.CommandLine, os.Args
+	defer func() { flag.CommandLine = oldFlags; os.Args = oldArgs }()
+	flag.CommandLine = flag.NewFlagSet("server", flag.ContinueOnError)
+	os.Args = []string{"server", "--quickstart", "--allowed-proxy-host", "old.example:443, new.example:443", "--data-dir", filepath.Join(t.TempDir(), "state")}
+	err := run()
+	if err == nil || !strings.Contains(err.Error(), "bundle file missing") {
+		t.Fatalf("quickstart proxy list parsing did not reach bundle validation: %v", err)
+	}
+}
+
+func TestMalformedProxyHostListFailsStartup(t *testing.T) {
+	for _, list := range []string{"old.example:443,,new.example:443", "old.example:443,", "old.example:443,old.example:443", "old.example:443,new.example"} {
+		t.Run(list, func(t *testing.T) {
+			oldFlags, oldArgs := flag.CommandLine, os.Args
+			defer func() { flag.CommandLine = oldFlags; os.Args = oldArgs }()
+			flag.CommandLine = flag.NewFlagSet("server", flag.ContinueOnError)
+			os.Args = []string{"server", "--quickstart", "--allowed-proxy-host", list, "--data-dir", filepath.Join(t.TempDir(), "state")}
+			err := run()
+			if err == nil || !strings.Contains(err.Error(), "--allowed-proxy-host") {
+				t.Fatalf("malformed proxy list %q did not fail startup naming the flag: %v", list, err)
+			}
+		})
+	}
+}
+
 func TestStartupErrorsIdentifyRelevantFlags(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
